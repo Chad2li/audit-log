@@ -406,16 +406,19 @@ class MybatisDbChangeInterceptorTest {
     }
 
     @Test
-    void comparatorCanRecordMultipleFieldsAndMarksThemHandled() {
+    void everyBoundColumnComparatorIsEvaluated() {
         seedPhone(1L, "alice", 20, "iv1|alice", "iv1");
+        final List<String> calls = new ArrayList<String>();
         registry.register("t_user", "phone_cipher", new DbValueComparator() {
             @Override public Set<String> compare(DbValueContext context) {
+                calls.add("phone_cipher");
                 return new HashSet<String>(Arrays.asList("phone_cipher", "phone_iv"));
             }
         });
         registry.register("t_user", "phone_iv", new DbValueComparator() {
             @Override public Set<String> compare(DbValueContext context) {
-                throw new AssertionError("phone_iv should be handled by phone_cipher comparator");
+                calls.add("phone_iv");
+                return Collections.singleton("phone_iv");
             }
         });
         DbChangeScope.begin(Collections.singleton("t_user"));
@@ -425,6 +428,8 @@ class MybatisDbChangeInterceptorTest {
 
         List<DbChanges.RowDiff> rows = DbChangeScope.drain().getTables().get("t_user");
         assertEquals(1, rows.size());
+        assertTrue(calls.contains("phone_cipher"));
+        assertTrue(calls.contains("phone_iv"));
         assertEquals(new HashSet<String>(Arrays.asList("phone_cipher", "phone_iv")),
                 rows.get(0).getUpdate().keySet());
         assertEquals("iv2|alice", rows.get(0).getUpdate().get("phone_cipher"));
