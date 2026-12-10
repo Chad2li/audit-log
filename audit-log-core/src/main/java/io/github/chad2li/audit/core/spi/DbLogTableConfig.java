@@ -2,6 +2,7 @@ package io.github.chad2li.audit.core.spi;
 
 public class DbLogTableConfig {
     public static final int DEFAULT_MAX_ROWS = 100;
+    public static final int MAX_ROWS = 10000;
 
     private final String primaryKey;
     private final int maxRows;
@@ -12,7 +13,14 @@ public class DbLogTableConfig {
 
     public DbLogTableConfig(String primaryKey, int maxRows) {
         this.primaryKey = primaryKey == null || primaryKey.trim().isEmpty() ? "id" : primaryKey.trim();
-        this.maxRows = maxRows <= 0 ? DEFAULT_MAX_ROWS : maxRows;
+        this.maxRows = clampMaxRows(maxRows);
+    }
+
+    public static int clampMaxRows(int maxRows) {
+        if (maxRows <= 0) {
+            return DEFAULT_MAX_ROWS;
+        }
+        return Math.min(maxRows, MAX_ROWS);
     }
 
     public String getPrimaryKey() { return primaryKey; }

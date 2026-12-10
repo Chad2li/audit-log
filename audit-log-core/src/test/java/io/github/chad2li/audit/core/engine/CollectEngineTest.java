@@ -130,6 +130,14 @@ class CollectEngineTest {
     }
 
     @Test
+    void dbLogMaxRowsIsClampedToUpperBound() {
+        Map<String, DbLogTableConfig> configs = engine.dbLogTableConfigs(
+                "{\"dbLog\":{\"t_log\":{\"maxRows\":100000000}}}");
+
+        assertEquals(DbLogTableConfig.MAX_ROWS, configs.get("t_log").getMaxRows());
+    }
+
+    @Test
     void badFieldBecomesNullAndRecordsError() {
         CollectContext context = new CollectContext();
         Map<String, Object> result = engine.collect("{\"x\":\"#args[0].missing\"}", context);
