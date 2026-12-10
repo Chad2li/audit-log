@@ -1,0 +1,6 @@
+target/
+.remember/
+.idea/
+*.iml
+.DS_Store
+*.log

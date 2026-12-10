@@ -1,0 +1,112 @@
+package io.github.chad2li.audit.storage.db;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.chad2li.audit.core.model.AuditEvent;
+import io.github.chad2li.audit.core.spi.AuditStore;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.BatchPreparedStatementSetter;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.util.ArrayList;
+import java.util.List;
+
+public class JdbcAuditStore implements AuditStore {
+    private static final String EXTRA_SQL =
+            "INSERT INTO audit_log_extra (event_id, title, content, content_json, content_schema_version, created_at) " +
+                    "VALUES (?, ?, ?, ?, ?, ?)";
+    private static final String LOG_SQL =
+            "INSERT INTO audit_log (event_id, tenant_id, item_id, rule_id, item_code, rule_code, module, status, " +
+                    "error_type, error_msg, operator_id, operator_name, trace_id, request_id, ip, target_key, cost_ms, " +
+                    "rule_revision, item_revision, created_at) " +
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    public JdbcAuditStore(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void write(final List<AuditEvent> events) {
+        if (events == null || events.isEmpty()) {
+            return;
+        }
+        List<AuditEvent> batch = new ArrayList<AuditEvent>(events);
+        try {
+            insertExtra(batch);
+            insertLog(batch);
+        } catch (DuplicateKeyException e) {
+            for (AuditEvent event : events) {
+                List<AuditEvent> single = java.util.Collections.singletonList(event);
+                try {
+                    insertExtra(single);
+                } catch (DuplicateKeyException ignored) {
+                    // extra already stored by a previous attempt
+                }
+                try {
+                    insertLog(single);
+                } catch (DuplicateKeyException ignored) {
+                    // main row already stored by a previous attempt
+                }
+            }
+        }
+    }
+
+    private void insertExtra(final List<AuditEvent> events) {
+        jdbc.batchUpdate(EXTRA_SQL, new BatchPreparedStatementSetter() {
+            @Override public void setValues(PreparedStatement ps, int i) throws SQLException {
+                AuditEvent event = events.get(i);
+                ps.setString(1, event.getEventId());
+                ps.setString(2, event.getTitle());
+                ps.setString(3, event.getContent());
+                ps.setString(4, json(event));
+                ps.setInt(5, event.getContentSchemaVersion());
+                ps.setTimestamp(6, new Timestamp(event.getCreatedAt()));
+            }
+            @Override public int getBatchSize() { return events.size(); }
+        });
+    }
+
+    private void insertLog(final List<AuditEvent> events) {
+        jdbc.batchUpdate(LOG_SQL, new BatchPreparedStatementSetter() {
+            @Override public void setValues(PreparedStatement ps, int i) throws SQLException {
+                AuditEvent event = events.get(i);
+                ps.setString(1, event.getEventId());
+                ps.setString(2, event.getTenantId());
+                ps.setLong(3, event.getItemId() == null ? 0L : event.getItemId().longValue());
+                ps.setLong(4, event.getRuleId() == null ? 0L : event.getRuleId().longValue());
+                ps.setString(5, event.getItemCode());
+                ps.setString(6, event.getRuleCode());
+                ps.setString(7, event.getModule());
+                ps.setString(8, event.getStatus() == null ? AuditEvent.Status.SUCCESS.name() : event.getStatus().name());
+                ps.setString(9, event.getErrorType());
+                ps.setString(10, event.getErrorMsg());
+                ps.setString(11, event.getOperatorId());
+                ps.setString(12, event.getOperatorName());
+                ps.setString(13, event.getTraceId());
+                ps.setString(14, event.getRequestId());
+                ps.setString(15, event.getIp());
+                ps.setString(16, event.getTargetKey());
+                if (event.getCostMs() == null) { ps.setNull(17, java.sql.Types.INTEGER); } else { ps.setInt(17, event.getCostMs()); }
+                if (event.getRuleRevision() == null) { ps.setNull(18, java.sql.Types.BIGINT); } else { ps.setLong(18, event.getRuleRevision()); }
+                if (event.getItemRevision() == null) { ps.setNull(19, java.sql.Types.BIGINT); } else { ps.setLong(19, event.getItemRevision()); }
+                ps.setTimestamp(20, new Timestamp(event.getCreatedAt()));
+            }
+            @Override public int getBatchSize() { return events.size(); }
+        });
+    }
+
+    private String json(AuditEvent event) {
+        try {
+            return mapper.writeValueAsString(event.getContentJson());
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+}

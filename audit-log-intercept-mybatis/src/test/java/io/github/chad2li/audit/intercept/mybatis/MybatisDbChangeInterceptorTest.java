@@ -1,0 +1,333 @@
+package io.github.chad2li.audit.intercept.mybatis;
+
+import io.github.chad2li.audit.core.spi.DbChanges;
+import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
+import org.apache.ibatis.executor.Executor;
+import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.mapping.MappedStatement;
+import org.apache.ibatis.plugin.Invocation;
+import org.apache.ibatis.session.Configuration;
+import org.apache.ibatis.session.Configuration;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.apache.ibatis.session.SqlSessionFactoryBuilder;
+import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.Statement;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class MybatisDbChangeInterceptorTest {
+    private static final String URL = "jdbc:h2:mem:audit_mybatis;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1";
+
+    private SqlSessionFactory factory;
+    private SqlSession session;
+    private TestMapper mapper;
+
+    interface TestMapper {
+        @Insert("INSERT INTO t_user(id, name, age) VALUES (#{id}, #{name}, #{age})")
+        int insert(@Param("id") Long id, @Param("name") String name, @Param("age") Integer age);
+
+        @Insert("INSERT INTO t_user(id, name, age) VALUES (#{userId}, #{userName}, #{userAge})")
+        int insertNamed(@Param("userId") Long userId, @Param("userName") String userName,
+                        @Param("userAge") Integer userAge);
+
+        @Update("UPDATE t_user SET name = #{name}, age = #{age} WHERE id = #{id}")
+        int update(@Param("id") Long id, @Param("name") String name, @Param("age") Integer age);
+
+        @Update("UPDATE t_user SET age = #{age} WHERE name = #{name}")
+        int updateAgeByName(@Param("name") String name, @Param("age") Integer age);
+
+        @Delete("DELETE FROM t_user WHERE id = #{id}")
+        int delete(@Param("id") Long id);
+
+        @Delete("DELETE FROM t_user WHERE id IN (#{a}, #{b})")
+        int deleteIn(@Param("a") Long a, @Param("b") Long b);
+
+        @Update("UPDATE t_log SET msg = #{msg} WHERE code = #{code}")
+        int updateLog(@Param("code") String code, @Param("msg") String msg);
+
+        @Select("SELECT * FROM t_user WHERE id = #{id}")
+        Map<String, Object> selectById(@Param("id") Long id);
+    }
+
+    @BeforeEach
+    void setUp() throws Exception {
+        DriverManager.getConnection(URL, "sa", "").close();
+        try (Connection connection = DriverManager.getConnection(URL, "sa", "");
+             Statement statement = connection.createStatement()) {
+            statement.execute("DROP TABLE IF EXISTS t_user");
+            statement.execute("DROP TABLE IF EXISTS t_log");
+            statement.execute("CREATE TABLE t_user (id BIGINT PRIMARY KEY, name VARCHAR(64), age INT)");
+            statement.execute("CREATE TABLE t_log (code VARCHAR(64) PRIMARY KEY, msg VARCHAR(64))");
+        }
+        UnpooledDataSource dataSource = new UnpooledDataSource("org.h2.Driver", URL, "sa", "");
+        Environment environment = new Environment("test", new JdbcTransactionFactory(), dataSource);
+        Configuration configuration = new Configuration(environment);
+        configuration.addMapper(TestMapper.class);
+        configuration.addInterceptor(new MybatisDbChangeInterceptor());
+        factory = new SqlSessionFactoryBuilder().build(configuration);
+        session = factory.openSession();
+        mapper = session.getMapper(TestMapper.class);
+    }
+
+    @AfterEach
+    void tearDown() {
+        DbChangeScope.clear();
+        session.close();
+    }
+
+    private void seed(long id, String name, int age) {
+        mapper.insert(id, name, age);
+        session.commit();
+    }
+
+    @Test
+    void updateRecordsFullOriginalAndOnlyChangedColumns() {
+        seed(1L, "alice", 20);
+        DbChangeScope.begin(Collections.singleton("t_user"));
+
+        assertEquals(1, mapper.update(1L, "alice", 21));
+        session.commit();
+
+        DbChanges changes = DbChangeScope.drain();
+        List<DbChanges.RowDiff> rows = changes.getTables().get("t_user");
+        assertEquals(1, rows.size());
+        Map<String, Object> original = rows.get(0).getOriginal();
+        assertEquals(1L, ((Number) original.get("id")).longValue());
+        assertEquals("alice", original.get("name"));
+        assertEquals(20, ((Number) original.get("age")).intValue());
+        Map<String, Object> update = rows.get(0).getUpdate();
+        assertEquals(Collections.singleton("age"), update.keySet());
+        assertEquals(21, ((Number) update.get("age")).intValue());
+    }
+
+    @Test
+    void updateWithNoColumnChangeRecordsNothing() {
+        seed(1L, "alice", 20);
+        DbChangeScope.begin(Collections.singleton("t_user"));
+
+        mapper.update(1L, "alice", 20);
+        session.commit();
+
+        assertTrue(DbChangeScope.drain().getTables().isEmpty());
+    }
+
+    @Test
+    void parameterizedWhereSelectsOriginalByUnchangedColumn() {
+        seed(1L, "alice", 20);
+        seed(2L, "alice", 30);
+        DbChangeScope.begin(Collections.singleton("t_user"));
+
+        assertEquals(2, mapper.updateAgeByName("alice", 40));
+        session.commit();
+
+        List<DbChanges.RowDiff> rows = DbChangeScope.drain().getTables().get("t_user");
+        assertEquals(2, rows.size());
+        assertEquals(1L, ((Number) rows.get(0).getOriginal().get("id")).longValue());
+        assertEquals(20, ((Number) rows.get(0).getOriginal().get("age")).intValue());
+        assertEquals(40, ((Number) rows.get(0).getUpdate().get("age")).intValue());
+        assertEquals(2L, ((Number) rows.get(1).getOriginal().get("id")).longValue());
+    }
+
+    @Test
+    void deleteRecordsOriginalAndEmptyUpdate() {
+        seed(1L, "alice", 20);
+        DbChangeScope.begin(Collections.singleton("t_user"));
+
+        assertEquals(1, mapper.delete(1L));
+        session.commit();
+
+        List<DbChanges.RowDiff> rows = DbChangeScope.drain().getTables().get("t_user");
+        assertEquals(1, rows.size());
+        assertEquals("alice", rows.get(0).getOriginal().get("name"));
+        assertTrue(rows.get(0).getUpdate().isEmpty());
+    }
+
+    @Test
+    void deleteWithInClauseBindsAllParameters() {
+        seed(1L, "alice", 20);
+        seed(2L, "bob", 30);
+        DbChangeScope.begin(Collections.singleton("t_user"));
+
+        assertEquals(2, mapper.deleteIn(1L, 2L));
+        session.commit();
+
+        List<DbChanges.RowDiff> rows = DbChangeScope.drain().getTables().get("t_user");
+        assertEquals(2, rows.size());
+        assertEquals("alice", rows.get(0).getOriginal().get("name"));
+        assertEquals("bob", rows.get(1).getOriginal().get("name"));
+    }
+
+    @Test
+    void dbChangeSourceBridgesScope() {
+        seed(1L, "alice", 20);
+        MybatisDbChangeSource source = new MybatisDbChangeSource();
+        source.begin(null, Collections.singleton("t_user"));
+
+        mapper.update(1L, "bob", 20);
+        session.commit();
+
+        DbChanges changes = source.drain(null);
+        assertEquals(1, changes.getTables().get("t_user").size());
+    }
+
+    @Test
+    void failedStatementIsNotExecutedTwice() throws Exception {
+        seed(1L, "alice", 20);
+        DbChangeScope.begin(Collections.singleton("t_user"));
+
+        final java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        final Connection connection = DriverManager.getConnection(URL, "sa", "");
+        final org.apache.ibatis.transaction.Transaction transaction =
+                (org.apache.ibatis.transaction.Transaction) java.lang.reflect.Proxy.newProxyInstance(
+                        getClass().getClassLoader(),
+                        new Class<?>[]{org.apache.ibatis.transaction.Transaction.class},
+                        (proxy, method, args) -> {
+                            if ("getConnection".equals(method.getName())) {
+                                return connection;
+                            }
+                            return null;
+                        });
+        final Executor executor = (Executor) java.lang.reflect.Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[]{Executor.class},
+                (proxy, method, args) -> {
+                    if ("update".equals(method.getName())) {
+                        calls.incrementAndGet();
+                        throw new IllegalStateException("business failure");
+                    }
+                    if ("getTransaction".equals(method.getName())) {
+                        return transaction;
+                    }
+                    throw new UnsupportedOperationException(method.getName());
+                });
+
+        MappedStatement statement = factory.getConfiguration()
+                .getMappedStatement(TestMapper.class.getName() + ".update");
+        java.util.Map<String, Object> parameter = new java.util.HashMap<String, Object>();
+        parameter.put("id", 1L);
+        parameter.put("name", "bob");
+        parameter.put("age", 21);
+        Invocation invocation = new Invocation(executor,
+                Executor.class.getMethod("update", MappedStatement.class, Object.class),
+                new Object[]{statement, parameter});
+
+        assertThrows(Throwable.class, () -> new MybatisDbChangeInterceptor().intercept(invocation));
+        assertEquals(1, calls.get());
+        connection.close();
+    }
+
+    @Test
+    void batchExecutorIsReportedAsSkippedInsteadOfSilentEmptyDiff() {
+        seed(1L, "alice", 20);
+        SqlSession batchSession = factory.openSession(org.apache.ibatis.session.ExecutorType.BATCH);
+        try {
+            TestMapper batchMapper = batchSession.getMapper(TestMapper.class);
+            DbChangeScope.begin(Collections.singleton("t_user"));
+            batchMapper.update(1L, "bob", 21);
+            batchSession.flushStatements();
+            batchSession.commit();
+
+            DbChanges changes = DbChangeScope.drain();
+            assertTrue(changes.getTables().isEmpty());
+            assertTrue(changes.getSkipped().containsKey("t_user"));
+        } finally {
+            batchSession.close();
+        }
+    }
+
+    @Test
+    void insertMapsValuesByColumnPositionWhenParamNamesDiffer() {
+        DbChangeScope.begin(Collections.singleton("t_user"));
+
+        mapper.insertNamed(7L, "王五", 19);
+        session.commit();
+
+        DbChanges changes = DbChangeScope.drain();
+        List<DbChanges.RowDiff> rows = changes.getTables().get("t_user");
+        assertEquals(1, rows.size());
+        assertEquals(7L, ((Number) rows.get(0).getUpdate().get("id")).longValue());
+        assertEquals("王五", rows.get(0).getUpdate().get("name"));
+        assertEquals(19, ((Number) rows.get(0).getUpdate().get("age")).intValue());
+    }
+
+    @Test
+    void insertRecordsColumnsAndEmptyOriginal() {
+        DbChangeScope.begin(Collections.singleton("t_user"));
+
+        mapper.insert(9L, "bob", 18);
+        session.commit();
+
+        List<DbChanges.RowDiff> rows = DbChangeScope.drain().getTables().get("t_user");
+        assertEquals(1, rows.size());
+        assertTrue(rows.get(0).getOriginal().isEmpty());
+        assertEquals("bob", rows.get(0).getUpdate().get("name"));
+        assertEquals(18, ((Number) rows.get(0).getUpdate().get("age")).intValue());
+    }
+
+    @Test
+    void updateWithoutIdColumnFallsBackToWholeOriginalRow() {
+        try (Connection connection = DriverManager.getConnection(URL, "sa", "");
+             Statement statement = connection.createStatement()) {
+            statement.execute("INSERT INTO t_log(code, msg) VALUES ('c1', 'old')");
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+        DbChangeScope.begin(Collections.singleton("t_log"));
+
+        mapper.updateLog("c1", "new");
+        session.commit();
+
+        DbChanges changes = DbChangeScope.drain();
+        assertTrue(changes.getSkipped().isEmpty());
+        List<DbChanges.RowDiff> rows = changes.getTables().get("t_log");
+        assertEquals(1, rows.size());
+        assertEquals("c1", rows.get(0).getOriginal().get("code"));
+        assertEquals("old", rows.get(0).getOriginal().get("msg"));
+        assertEquals(Collections.singleton("msg"), rows.get(0).getUpdate().keySet());
+        assertEquals("new", rows.get(0).getUpdate().get("msg"));
+    }
+
+    @Test
+    void tableOutsideScopeIsIgnored() {
+        seed(1L, "alice", 20);
+        DbChangeScope.begin(new HashSet<String>(Arrays.asList("other_table")));
+
+        mapper.update(1L, "bob", 21);
+        session.commit();
+
+        assertTrue(DbChangeScope.drain().getTables().isEmpty());
+        assertEquals("bob", mapper.selectById(1L).get("name"));
+    }
+
+    @Test
+    void updateMatchingNoRowRecordsNothing() {
+        DbChangeScope.begin(Collections.singleton("t_user"));
+
+        assertEquals(0, mapper.update(404L, "bob", 21));
+        session.commit();
+
+        DbChanges changes = DbChangeScope.drain();
+        assertTrue(changes.isEmpty());
+        assertFalse(changes.getTables().containsKey("t_user"));
+    }
+}

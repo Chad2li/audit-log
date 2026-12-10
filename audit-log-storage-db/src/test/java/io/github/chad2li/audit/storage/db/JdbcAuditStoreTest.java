@@ -1,0 +1,74 @@
+package io.github.chad2li.audit.storage.db;
+
+import io.github.chad2li.audit.core.model.AuditEvent;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class JdbcAuditStoreTest {
+    private JdbcTemplate jdbc;
+
+    @BeforeEach
+    void setUp() {
+        DriverManagerDataSource ds = new DriverManagerDataSource(
+                "jdbc:h2:mem:store_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
+        new ResourceDatabasePopulator(new ClassPathResource("audit-log-storage-mysql.sql")).execute(ds);
+        jdbc = new JdbcTemplate(ds);
+    }
+
+    private AuditEvent event(String id) {
+        AuditEvent event = new AuditEvent();
+        event.setEventId(id);
+        event.setItemId(1L);
+        event.setRuleId(2L);
+        event.setItemCode("LOGIN");
+        event.setRuleCode("R1");
+        event.setModule("用户中心");
+        event.setTitle("登录");
+        event.setContent("张三登录");
+        event.getContentJson().put("name", "张三");
+        return event;
+    }
+
+    @Test
+    void writesMainAndExtraTables() {
+        JdbcAuditStore store = new JdbcAuditStore(jdbc);
+        store.write(Arrays.asList(event("e1"), event("e2")));
+
+        assertEquals(Integer.valueOf(2), jdbc.queryForObject("SELECT COUNT(*) FROM audit_log", Integer.class));
+        assertEquals(Integer.valueOf(2), jdbc.queryForObject("SELECT COUNT(*) FROM audit_log_extra", Integer.class));
+        String json = jdbc.queryForObject("SELECT content_json FROM audit_log_extra WHERE event_id = 'e1'", String.class);
+        assertTrue(json.contains("张三"));
+    }
+
+    @Test
+    void duplicateEventIsIdempotent() {
+        JdbcAuditStore store = new JdbcAuditStore(jdbc);
+        store.write(Collections.singletonList(event("e1")));
+        store.write(Collections.singletonList(event("e1")));
+        assertEquals(Integer.valueOf(1), jdbc.queryForObject("SELECT COUNT(*) FROM audit_log", Integer.class));
+    }
+
+    @Test
+    void retryStillWritesMainRowWhenExtraAlreadyExists() {
+        AuditEvent event = event("e1");
+        jdbc.update("INSERT INTO audit_log_extra(event_id, title, content, content_json, created_at) "
+                + "VALUES (?, ?, ?, ?, ?)", event.getEventId(), event.getTitle(), event.getContent(),
+                "{}", new java.sql.Timestamp(event.getCreatedAt()));
+
+        new JdbcAuditStore(jdbc).write(Collections.singletonList(event));
+
+        assertEquals(Integer.valueOf(1), jdbc.queryForObject("SELECT COUNT(*) FROM audit_log", Integer.class));
+        assertEquals(Integer.valueOf(1), jdbc.queryForObject("SELECT COUNT(*) FROM audit_log_extra", Integer.class));
+    }
+}

@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -uo pipefail
+cd "$(dirname "$0")"
+
+scripts=(
+  test-core.sh
+  test-config-annotation.sh
+  test-config-db.sh
+  test-storage-db.sh
+  test-mybatis.sh
+  test-integration.sh
+)
+
+failed=0
+for script in "${scripts[@]}"; do
+  printf '=== %s\n' "$script"
+  if bash "$script"; then
+    printf 'PASS %s\n' "$script"
+  else
+    printf 'FAIL %s\n' "$script"
+    failed=$((failed + 1))
+  fi
+done
+
+if [ "$failed" -ne 0 ]; then
+  printf 'FAILED scripts: %d\n' "$failed"
+  exit 1
+fi
+printf 'ALL SCRIPTS PASSED\n'

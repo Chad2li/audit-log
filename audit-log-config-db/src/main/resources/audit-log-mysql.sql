@@ -1,0 +1,43 @@
+CREATE TABLE IF NOT EXISTS audit_item (
+    id           BIGINT       NOT NULL AUTO_INCREMENT,
+    tenant_id    VARCHAR(64)  NOT NULL DEFAULT '',
+    priority     INT          NOT NULL DEFAULT 100,
+    item_code    VARCHAR(64)  NOT NULL,
+    module       VARCHAR(64)  NOT NULL,
+    title_spel   VARCHAR(1024),
+    content_spel VARCHAR(4096),
+    remark       VARCHAR(512),
+    enabled      TINYINT      NOT NULL DEFAULT 1,
+    revision     BIGINT       NOT NULL DEFAULT 0,
+    deleted      TINYINT      NOT NULL DEFAULT 0,
+    created_at   DATETIME     DEFAULT CURRENT_TIMESTAMP,
+    updated_at   DATETIME     DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_tenant_item_code (tenant_id, item_code)
+);
+
+CREATE TABLE IF NOT EXISTS audit_rule (
+    id                    BIGINT       NOT NULL AUTO_INCREMENT,
+    tenant_id             VARCHAR(64)  NOT NULL DEFAULT '',
+    rule_code             VARCHAR(128) NOT NULL,
+    item_id               BIGINT       NOT NULL,
+    priority              INT          NOT NULL DEFAULT 100,
+    target_type           VARCHAR(16)  NOT NULL DEFAULT 'METHOD',
+    class_pattern         VARCHAR(256),
+    method_pattern        VARCHAR(128),
+    annotation_pattern    VARCHAR(256),
+    args_type_patterns    VARCHAR(1024),
+    return_type_pattern   VARCHAR(256),
+    exclude_pattern       VARCHAR(512),
+    condition_spel_before VARCHAR(2048),
+    condition_spel_after  VARCHAR(2048),
+    collect_json          TEXT         NOT NULL,
+    enabled               TINYINT      NOT NULL DEFAULT 1,
+    revision              BIGINT       NOT NULL DEFAULT 0,
+    deleted               TINYINT      NOT NULL DEFAULT 0,
+    created_at            DATETIME     DEFAULT CURRENT_TIMESTAMP,
+    updated_at            DATETIME     DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_tenant_rule_code (tenant_id, rule_code),
+    KEY idx_item (item_id)
+);
