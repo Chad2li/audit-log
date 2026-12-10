@@ -28,9 +28,20 @@ import java.util.Map;
 
 public class AuditEngine implements AuditInterceptor {
     private static final Logger log = LoggerFactory.getLogger(AuditEngine.class);
+    private static final int TENANT_ID_MAX = 64;
+    private static final int CODE_MAX = 64;
+    private static final int RULE_CODE_MAX = 128;
+    private static final int MODULE_MAX = 64;
     private static final int TITLE_MAX = 512;
     private static final int CONTENT_MAX = 4096;
+    private static final int ERROR_TYPE_MAX = 128;
     private static final int ERROR_MSG_MAX = 1024;
+    private static final int OPERATOR_ID_MAX = 64;
+    private static final int OPERATOR_NAME_MAX = 128;
+    private static final int TRACE_ID_MAX = 64;
+    private static final int REQUEST_ID_MAX = 64;
+    private static final int IP_MAX = 64;
+    private static final int TARGET_KEY_MAX = 256;
 
     private final SnapshotManager snapshots;
     private final RuleMatcher matcher;
@@ -190,29 +201,29 @@ public class AuditEngine implements AuditInterceptor {
             renderContext.setMethod(invocation.method());
 
             AuditEvent event = new AuditEvent();
-            event.setTenantId(subject.getTenantId());
+            event.setTenantId(trim(subject.getTenantId(), TENANT_ID_MAX));
             event.setItemId(target.item().getId());
             event.setRuleId(target.rule().getId());
-            event.setItemCode(target.item().getItemCode());
-            event.setRuleCode(target.rule().getRuleCode());
-            event.setModule(target.item().getModule());
+            event.setItemCode(trim(target.item().getItemCode(), CODE_MAX));
+            event.setRuleCode(trim(target.rule().getRuleCode(), RULE_CODE_MAX));
+            event.setModule(trim(target.item().getModule(), MODULE_MAX));
             event.setTitle(trim(renderEngine.render(target.item().getTitleSpel(), renderContext), TITLE_MAX));
             event.setContent(trim(renderEngine.render(target.item().getContentSpel(), renderContext), CONTENT_MAX));
             event.setContentJson(content);
             event.setStatus(error == null ? AuditEvent.Status.SUCCESS : AuditEvent.Status.FAILED);
             if (error != null) {
-                event.setErrorType(error.getClass().getName());
+                event.setErrorType(trim(error.getClass().getName(), ERROR_TYPE_MAX));
                 event.setErrorMsg(trim(error.getMessage(), ERROR_MSG_MAX));
             }
-            event.setOperatorId(subject.getOperatorId());
-            event.setOperatorName(subject.getOperatorName());
-            event.setTraceId(subject.getTraceId());
-            event.setRequestId(subject.getRequestId());
-            event.setIp(subject.getIp());
+            event.setOperatorId(trim(subject.getOperatorId(), OPERATOR_ID_MAX));
+            event.setOperatorName(trim(subject.getOperatorName(), OPERATOR_NAME_MAX));
+            event.setTraceId(trim(subject.getTraceId(), TRACE_ID_MAX));
+            event.setRequestId(trim(subject.getRequestId(), REQUEST_ID_MAX));
+            event.setIp(trim(subject.getIp(), IP_MAX));
             event.setCostMs(Integer.valueOf((int) Math.min(Integer.MAX_VALUE, System.currentTimeMillis() - start)));
             event.setRuleRevision(Long.valueOf(target.rule().getRevision()));
             event.setItemRevision(Long.valueOf(target.item().getRevision()));
-            event.setTargetKey(targetKey(changes, tableConfigs));
+            event.setTargetKey(trim(targetKey(changes, tableConfigs), TARGET_KEY_MAX));
             count("audit.event.total");
             return event;
         } catch (RuntimeException e) {
