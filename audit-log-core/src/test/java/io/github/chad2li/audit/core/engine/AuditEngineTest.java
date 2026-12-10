@@ -204,6 +204,29 @@ class AuditEngineTest {
         assertEquals("ok", engine.intercept(invocation("ok", null)));
     }
 
+    @Test
+    void renderOutputIsTruncatedToColumnLimits() throws Throwable {
+        AuditItem item = item(10, "A", 10, "'" + repeat('a', 600) + "'");
+        item.setContentSpel("'" + repeat('b', 5000) + "'");
+        Map<Long, AuditItem> items = new HashMap<Long, AuditItem>();
+        items.put(10L, item);
+        List<AuditEvent> events = new ArrayList<AuditEvent>();
+        AuditEngine engine = engine(Collections.singletonList(rule(1, "RA", 10, 1, null, "{}")), items, events);
+
+        engine.intercept(invocation("ok", null));
+
+        assertEquals(512, events.get(0).getTitle().length());
+        assertEquals(4096, events.get(0).getContent().length());
+    }
+
+    private String repeat(char c, int count) {
+        StringBuilder value = new StringBuilder(count);
+        for (int i = 0; i < count; i++) {
+            value.append(c);
+        }
+        return value.toString();
+    }
+
     private Map<Long, AuditItem> dbLogItems() {
         Map<Long, AuditItem> items = new HashMap<Long, AuditItem>();
         items.put(10L, item(10, "A", 10, null));
