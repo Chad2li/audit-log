@@ -22,13 +22,13 @@
 <dependency>
   <groupId>io.github.chad2li</groupId>
   <artifactId>audit-log-spring-boot-starter</artifactId>
-  <version>1.0.0-SNAPSHOT</version>
+  <version>1.0.0</version>
 </dependency>
 <!-- 需要表级变更采集时 -->
 <dependency>
   <groupId>io.github.chad2li</groupId>
   <artifactId>audit-log-intercept-mybatis</artifactId>
-  <version>1.0.0-SNAPSHOT</version>
+  <version>1.0.0</version>
 </dependency>
 ```
 
@@ -65,6 +65,37 @@ public class UserService {
 
 建表脚本：`audit-log-storage-db/src/main/resources/audit-log-storage-mysql.sql`、`audit-log-config-db/src/main/resources/audit-log-mysql.sql`。
 
+## 多列联合比较（加密随机盐/IV 等）
+
+如果某一列的原始值变化不代表业务含义变化（例如密文每次随机、IV 随之变化），实现
+`DbColumnComparator` 并声明它负责的列即可。Spring Boot 会自动发现所有该类型的 Bean，
+启动时一次性注册，运行期不再逐次判断：
+
+```java
+@Component
+public class PhoneComparator implements DbColumnComparator {
+    @Override public Map<String, Set<String>> bindings() {
+        Map<String, Set<String>> map = new LinkedHashMap<>();
+        map.put("t_user", new LinkedHashSet<>(Arrays.asList("phone_cipher", "phone_iv")));
+        return map;
+    }
+
+    @Override public Set<String> compare(DbValueContext ctx) {
+        String before = decrypt(ctx.getOriginalValue("phone_cipher"), ctx.getOriginalValue("phone_iv"));
+        String after = decrypt(ctx.getUpdatedValue("phone_cipher"), ctx.getUpdatedValue("phone_iv"));
+        return Objects.equals(before, after)
+                ? Collections.emptySet()                 // 未变化
+                : Collections.singleton("phone_cipher"); // 要记录的字段
+    }
+}
+```
+
+- 注册列不再走默认相等比较；`compare` 可读取整行，返回值决定写入 `update` 的字段。
+- 空集合表示未变化；比较器异常按“当前列已变更”处理。
+- `bindings()` 支持 `"*"` 通配；同一 `(table, column)` 重复绑定会在启动时失败。
+- 非 Spring 环境可用 `DbValueComparatorRegistry` 手动注册，并传给 `MybatisDbChangeInterceptor`。
+- SDK 不包含任何加密/IV 语义，列组只是“同一比较器负责的列集合”，同样适用于金额+币种、拆分字段等场景。
+
 ## 运行语义
 
 - **两级 priority**：每个 item 先按 `rule.priority` 取一条 rule，再按 `item.priority` 取一个 item；一次方法调用最多产生 1 条日志。
@@ -79,6 +110,7 @@ public class UserService {
 - `AuditConfigSource`：新增配置源（Nacos、Apollo 等），多个源按 `order()` 合并。
 - `AuditStore` / `AuditCleaner`：新增存储（ES、Kafka、文件）。
 - `DbChangeSource`：新增非 MyBatis 的数据库采集。
+- `DbValueComparator` / `DbColumnComparator`：列级自定义比较，支持多列联合判断。
 - `AuditCollector`：`#collector.xxx(...)` 自定义采集器。
 - `AuditContextProvider`：提供租户、操作人、IP 等主体信息；缺失时使用空主体。
 - `AuditMetrics` / `AuditFailureHandler`：指标与死信处理。
@@ -91,11 +123,22 @@ bash test-script/run-all.sh
 
 脚本逐个执行模块测试，任一失败返回非 0。集成测试覆盖注解规则、DB 规则、租户覆盖、before/after、SpEL 采集、dbLog 三种语句、事务回滚、异步落库、清理与 priority 只产一条。
 
+真实 MySQL 验证：
+
+```bash
+bash test-script/test-mysql.sh
+# 默认 127.0.0.1:13306 root/<password>，可用 AUDIT_MYSQL_* 覆盖
+# 只操作 audit_log_it_ 前缀的专用库，连接失败时输出 SKIP
+```
+
+`run-all.sh` 会自动包含该脚本；MySQL 不可达时跳过，不影响其余测试。
+
 ## 已知限制
 
 - 原值回查通过“WHERE 中 `?` 的数量取参数映射末尾 N 个”绑定；`UPDATE/DELETE ... WHERE ... LIMIT ?` 这类 WHERE 后仍有占位符的语句会错位，此时记 `skipped`，不影响业务。
-- UPDATE 回查主键固定为 `id`；无 `id` 列时用 original 去掉 SET 列后的整行定位，仍无法定位则记 `skipped`。`primaryKey` 配置暂未接入。
-- 单次调用每表最多回查 100 行（`MAX_ROWS`），超出不记录。
+- UPDATE 回查主键默认 `id`，可用 `dbLog.<table>.primaryKey` 覆盖；主键值缺失时用 original 去掉 SET 列后的整行定位，仍无法定位则记 `skipped`。
+- 单次调用每表最多回查 `dbLog.<table>.maxRows` 行（默认 100），超出部分不记录；`content_json` 侧超限会退化为 `truncated`。
+- 列级比较器按列独立调用；同一逻辑值涉及的伴随列都需要在 `bindings()` 中声明，否则伴随列仍会按默认相等比较。
 - MyBatis `ExecutorType.BATCH` 下语句延迟执行，拿不到更新后的行；该表会记 `skipped`（原因 `batch executor ...`），不会产出错误 diff。需要 dbLog 时请使用 SIMPLE/REUSE 执行器。
 - 注解规则按方法签名精确匹配；仅当重载方法都带参数时能区分，零参重载与带参重载共存时零参规则仍可能匹配到带参重载，按 priority 选一条。
 - `content_json` 的 64 KB 裁剪尚未实现。
