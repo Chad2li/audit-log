@@ -21,5 +21,4 @@ fi
 
 mvn --version
 exec mvn -DskipTests clean deploy \
-  -Dgpg.keyname=30BEC0AAC6F6AAED \
-  -Dgpg.passphrase="${GPG_PASSPHRASE}"
+  -Dgpg.keyname=30BEC0AAC6F6AAED
