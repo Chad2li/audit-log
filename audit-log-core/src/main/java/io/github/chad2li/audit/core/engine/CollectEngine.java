@@ -193,7 +193,8 @@ public class CollectEngine {
             }
             Map<?, ?> tableConfig = tablesConfig.get(tableName) instanceof Map
                     ? (Map<?, ?>) tablesConfig.get(tableName) : Collections.emptyMap();
-            int maxRows = intValue(tableConfig.get("maxRows"), 100);
+            int maxRows = DbLogTableConfig.clampMaxRows(
+                    intValue(tableConfig.get("maxRows"), DbLogTableConfig.DEFAULT_MAX_ROWS));
             List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
             Map<String, Object> table = new LinkedHashMap<String, Object>();
             Integer truncatedCount = changes.getTruncated().get(tableName);

@@ -100,7 +100,7 @@ public class PhoneComparator implements DbColumnComparator {
 
 - **两级 priority**：每个 item 先按 `rule.priority` 取一条 rule，再按 `item.priority` 取一个 item；一次方法调用最多产生 1 条日志。
 - **租户**：`tenant_id` 空串表示默认租户；租户规则覆盖同 `rule_code` 的默认规则，由 `AuditContextProvider` 提供当前主体。
-- **dbLog**：UPDATE 按原 SQL 的 WHERE 查 `original`（含全部列），执行后按 `primaryKey`（默认 `id`；缺失时用 original 去掉 SET 列后的整行）回查并逐列 diff，`update` 只放变化列；INSERT 的 `original` 为空；DELETE 的 `update` 为空。采集失败写 `_skipped`，不影响业务。
+- **dbLog**：UPDATE 按原 SQL 的 WHERE 查 `original`（含全部列），执行后按 `primaryKey`（默认 `id`，按数据库标识符规则引用，支持保留字/特殊列名；缺失时用 original 去掉 SET 列后的整行）回查并逐列 diff，`update` 只放变化列；INSERT 的 `original` 为空；DELETE 的 `update` 为空。采集失败写 `_skipped`，不影响业务。
 - **采集过滤**：`dbLog.<table>` 支持 `includeColumns` → `ignoreColumns` → `maskColumns`；`maxRows` 超限时该表退化为 `{"truncated": true, "rowCount": N}`。
 - **事务**：`ALWAYS` 在事务回滚时记录 `status=ROLLED_BACK`；`ON_COMMIT` 仅提交后投递；无事务时立即投递。
 - **失败隔离**：审计侧任何异常都不改变业务返回值/异常；存储重试后进入 `AuditFailureHandler`，默认写本地死信文件。
@@ -137,7 +137,7 @@ bash test-script/test-mysql.sh
 
 - 原值回查通过“WHERE 中 `?` 的数量取参数映射末尾 N 个”绑定；`UPDATE/DELETE ... WHERE ... LIMIT ?` 这类 WHERE 后仍有占位符的语句会错位，此时记 `skipped`，不影响业务。
 - UPDATE 回查主键默认 `id`，可用 `dbLog.<table>.primaryKey` 覆盖；主键值缺失时用 original 去掉 SET 列后的整行定位，仍无法定位则记 `skipped`。
-- 单次调用每表最多回查 `dbLog.<table>.maxRows` 行（默认 100）；超出时该表降级为 `{"truncated": true, "rowCount": N}`，不保留部分明细。
+- 单次调用每表最多回查 `dbLog.<table>.maxRows` 行（默认 100，硬上限 10000）；超出时该表降级为 `{"truncated": true, "rowCount": N}`，不保留部分明细。
 - 列级比较器按列独立调用；同一逻辑值涉及的伴随列都需要在 `bindings()` 中声明，否则伴随列仍会按默认相等比较。
 - MyBatis `ExecutorType.BATCH` 下语句延迟执行，拿不到更新后的行；该表会记 `skipped`（原因 `batch executor ...`），不会产出错误 diff。需要 dbLog 时请使用 SIMPLE/REUSE 执行器。
 - 注解规则按方法签名精确匹配；仅当重载方法都带参数时能区分，零参重载与带参重载共存时零参规则仍可能匹配到带参重载，按 priority 选一条。
