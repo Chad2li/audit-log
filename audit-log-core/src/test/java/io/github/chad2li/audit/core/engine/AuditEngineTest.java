@@ -70,6 +70,14 @@ class AuditEngineTest {
 
     private AuditEngine engine(List<AuditRule> rules, Map<Long, AuditItem> items, AuditDispatcher dispatcher,
                                DbChangeSource dbChangeSource) {
+        AuditSubject subject = new AuditSubject();
+        subject.setTenantId("");
+        subject.setOperatorName("李四");
+        return engine(rules, items, dispatcher, dbChangeSource, subject);
+    }
+
+    private AuditEngine engine(List<AuditRule> rules, Map<Long, AuditItem> items, AuditDispatcher dispatcher,
+                               DbChangeSource dbChangeSource, final AuditSubject subject) {
         final AuditSnapshot snapshot = new io.github.chad2li.audit.core.snapshot.DefaultAuditSnapshot(
                 1, rules, Collections.<String, List<AuditRule>>emptyMap(), items);
         AuditConfigSource source = new AuditConfigSource() {
@@ -81,12 +89,7 @@ class AuditEngineTest {
         CollectEngine collect = new CollectEngine(sandbox, Collections.emptyList());
         RenderEngine render = new RenderEngine(sandbox);
         AuditContextProvider provider = new AuditContextProvider() {
-            @Override public AuditSubject current() {
-                AuditSubject s = new AuditSubject();
-                s.setTenantId("");
-                s.setOperatorName("李四");
-                return s;
-            }
+            @Override public AuditSubject current() { return subject; }
         };
         return new AuditEngine(manager, new RuleMatcher(), sandbox, collect, render, provider, dbChangeSource,
                 dispatcher, DeliveryPolicy.ALWAYS, null);
@@ -217,6 +220,39 @@ class AuditEngineTest {
 
         assertEquals(512, events.get(0).getTitle().length());
         assertEquals(4096, events.get(0).getContent().length());
+    }
+
+    @Test
+    void eventMetadataIsTruncatedToColumnLimits() throws Throwable {
+        AuditItem item = item(10, repeat('i', 200), 10, null);
+        item.setModule(repeat('m', 200));
+        Map<Long, AuditItem> items = new HashMap<Long, AuditItem>();
+        items.put(10L, item);
+        List<AuditEvent> events = new ArrayList<AuditEvent>();
+        AuditSubject subject = new AuditSubject();
+        subject.setTenantId(repeat('t', 200));
+        subject.setOperatorId(repeat('o', 200));
+        subject.setOperatorName(repeat('n', 300));
+        subject.setTraceId(repeat('x', 200));
+        subject.setRequestId(repeat('q', 200));
+        subject.setIp(repeat('p', 200));
+        AuditEngine engine = engine(Collections.singletonList(rule(1, repeat('r', 300), 10, 1, null, "{}")),
+                items, new AuditDispatcher() {
+                    @Override public void dispatch(AuditEvent event) { events.add(event); }
+                }, null, subject);
+
+        engine.intercept(invocation("ok", null));
+
+        AuditEvent event = events.get(0);
+        assertEquals(64, event.getTenantId().length());
+        assertEquals(64, event.getItemCode().length());
+        assertEquals(128, event.getRuleCode().length());
+        assertEquals(64, event.getModule().length());
+        assertEquals(64, event.getOperatorId().length());
+        assertEquals(128, event.getOperatorName().length());
+        assertEquals(64, event.getTraceId().length());
+        assertEquals(64, event.getRequestId().length());
+        assertEquals(64, event.getIp().length());
     }
 
     private String repeat(char c, int count) {
