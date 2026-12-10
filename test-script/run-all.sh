@@ -9,6 +9,7 @@ scripts=(
   test-storage-db.sh
   test-mybatis.sh
   test-integration.sh
+  test-mysql.sh
 )
 
 failed=0
