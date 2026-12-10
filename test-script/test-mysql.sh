@@ -14,11 +14,15 @@ case "$DB" in
   audit_log_it_*) ;;
   *) echo "refuse to drop non-test database: $DB" >&2; exit 1 ;;
 esac
+if ! printf '%s' "$DB" | grep -Eq '^audit_log_it_[A-Za-z0-9_]+$'; then
+  echo "refuse to drop database with unsafe name: $DB" >&2
+  exit 1
+fi
 
 if ! MYSQL_PWD="$PASS" mysql -h"$HOST" -P"$PORT" -u"$USER" --connect-timeout=5 \
     -e "SELECT 1" >/dev/null 2>&1; then
   echo "SKIP mysql integration: cannot connect to ${HOST}:${PORT}"
-  exit 0
+  exit 77
 fi
 
 MYSQL_PWD="$PASS" mysql -h"$HOST" -P"$PORT" -u"$USER" \
@@ -27,7 +31,7 @@ MYSQL_PWD="$PASS" mysql -h"$HOST" -P"$PORT" -u"$USER" \
 
 URL="jdbc:mysql://${HOST}:${PORT}/${DB}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&characterEncoding=utf8"
 
-exec mvn -o -q -pl audit-log-demo -am test \
+mvn -o -q -pl audit-log-demo -am test \
   -Dtest=FullScenarioTest \
   -DfailIfNoTests=false \
   -Daudit.test.datasource.url="$URL" \
@@ -35,3 +39,13 @@ exec mvn -o -q -pl audit-log-demo -am test \
   -Daudit.test.datasource.username="$USER" \
   -Daudit.test.datasource.password="$PASS" \
   -Daudit.test.schema=classpath:schema-mysql.sql
+status=$?
+if [ "$status" -ne 0 ]; then
+  exit "$status"
+fi
+
+REPORT="audit-log-demo/target/surefire-reports/TEST-com.demo.FullScenarioTest.xml"
+if [ ! -f "$REPORT" ] || ! grep -Eq 'tests="[1-9][0-9]*"' "$REPORT"; then
+  echo "ERROR: FullScenarioTest did not run; refusing a 0-test success" >&2
+  exit 1
+fi

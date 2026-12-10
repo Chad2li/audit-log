@@ -18,8 +18,13 @@ for script in "${scripts[@]}"; do
   if bash "$script"; then
     printf 'PASS %s\n' "$script"
   else
-    printf 'FAIL %s\n' "$script"
-    failed=$((failed + 1))
+    rc=$?
+    if [ "$rc" -eq 77 ]; then
+      printf 'SKIP %s\n' "$script"
+    else
+      printf 'FAIL %s (exit %d)\n' "$script" "$rc"
+      failed=$((failed + 1))
+    fi
   fi
 done
 
