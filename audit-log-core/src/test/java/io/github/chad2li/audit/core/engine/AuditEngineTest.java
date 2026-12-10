@@ -57,6 +57,13 @@ class AuditEngineTest {
         });
     }
 
+    private AuditEngine engine(List<AuditRule> rules, Map<Long, AuditItem> items, List<AuditEvent> events,
+                               DbChangeSource dbChangeSource) {
+        return engine(rules, items, new AuditDispatcher() {
+            @Override public void dispatch(AuditEvent event) { events.add(event); }
+        }, dbChangeSource);
+    }
+
     private AuditEngine engine(List<AuditRule> rules, Map<Long, AuditItem> items, AuditDispatcher dispatcher) {
         return engine(rules, items, dispatcher, null);
     }
@@ -195,5 +202,99 @@ class AuditEngineTest {
                 });
 
         assertEquals("ok", engine.intercept(invocation("ok", null)));
+    }
+
+    private Map<Long, AuditItem> dbLogItems() {
+        Map<Long, AuditItem> items = new HashMap<Long, AuditItem>();
+        items.put(10L, item(10, "A", 10, null));
+        return items;
+    }
+
+    private AuditRule dbLogRule() {
+        return rule(1, "RA", 10, 1, null, "{\"dbLog\":{\"t_user\":{}}}");
+    }
+
+    @Test
+    void dbChangeSourceSupportsFailureDoesNotBlockBusiness() throws Throwable {
+        DbChangeSource source = new DbChangeSource() {
+            @Override public boolean supports(MethodInfo method) {
+                throw new IllegalStateException("supports down");
+            }
+            @Override public void begin(MethodInfo method, Set<String> tables) {
+                throw new AssertionError("begin should not be called");
+            }
+            @Override public void begin(MethodInfo method, Map<String, DbLogTableConfig> tables) {
+                throw new AssertionError("begin should not be called");
+            }
+            @Override public DbChanges drain(MethodInfo method) {
+                throw new AssertionError("drain should not be called");
+            }
+        };
+        List<AuditEvent> events = new ArrayList<AuditEvent>();
+        AuditEngine engine = engine(Collections.singletonList(dbLogRule()), dbLogItems(), events, source);
+
+        assertEquals("ok", engine.intercept(invocation("ok", null)));
+        assertEquals(1, events.size());
+        assertEquals(AuditEvent.Status.SUCCESS, events.get(0).getStatus());
+    }
+
+    @Test
+    void dbChangeSourceBeginFailureDoesNotBlockBusiness() throws Throwable {
+        DbChangeSource source = new DbChangeSource() {
+            @Override public boolean supports(MethodInfo method) { return true; }
+            @Override public void begin(MethodInfo method, Set<String> tables) {
+                throw new AssertionError("map overload expected");
+            }
+            @Override public void begin(MethodInfo method, Map<String, DbLogTableConfig> tables) {
+                throw new IllegalStateException("begin down");
+            }
+            @Override public DbChanges drain(MethodInfo method) {
+                throw new AssertionError("drain should not be called");
+            }
+        };
+        List<AuditEvent> events = new ArrayList<AuditEvent>();
+        AuditEngine engine = engine(Collections.singletonList(dbLogRule()), dbLogItems(), events, source);
+
+        assertEquals("ok", engine.intercept(invocation("ok", null)));
+        assertEquals(1, events.size());
+        assertEquals(AuditEvent.Status.SUCCESS, events.get(0).getStatus());
+    }
+
+    @Test
+    void dbChangeSourceDrainFailureDoesNotMaskBusinessException() {
+        DbChangeSource source = new DbChangeSource() {
+            @Override public boolean supports(MethodInfo method) { return true; }
+            @Override public void begin(MethodInfo method, Set<String> tables) { }
+            @Override public void begin(MethodInfo method, Map<String, DbLogTableConfig> tables) { }
+            @Override public DbChanges drain(MethodInfo method) {
+                throw new IllegalStateException("drain down");
+            }
+        };
+        List<AuditEvent> events = new ArrayList<AuditEvent>();
+        AuditEngine engine = engine(Collections.singletonList(dbLogRule()), dbLogItems(), events, source);
+
+        IllegalStateException thrown = assertThrows(IllegalStateException.class,
+                () -> engine.intercept(invocation(null, new IllegalStateException("boom"))));
+        assertEquals("boom", thrown.getMessage());
+        assertEquals(1, events.size());
+        assertEquals(AuditEvent.Status.FAILED, events.get(0).getStatus());
+    }
+
+    @Test
+    void dbChangeSourceDrainFailureKeepsBusinessResult() throws Throwable {
+        DbChangeSource source = new DbChangeSource() {
+            @Override public boolean supports(MethodInfo method) { return true; }
+            @Override public void begin(MethodInfo method, Set<String> tables) { }
+            @Override public void begin(MethodInfo method, Map<String, DbLogTableConfig> tables) { }
+            @Override public DbChanges drain(MethodInfo method) {
+                throw new IllegalStateException("drain down");
+            }
+        };
+        List<AuditEvent> events = new ArrayList<AuditEvent>();
+        AuditEngine engine = engine(Collections.singletonList(dbLogRule()), dbLogItems(), events, source);
+
+        assertEquals("ok", engine.intercept(invocation("ok", null)));
+        assertEquals(1, events.size());
+        assertEquals(AuditEvent.Status.SUCCESS, events.get(0).getStatus());
     }
 }

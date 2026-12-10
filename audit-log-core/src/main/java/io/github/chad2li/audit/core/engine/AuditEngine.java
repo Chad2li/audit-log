@@ -83,10 +83,18 @@ public class AuditEngine implements AuditInterceptor {
 
         Map<String, DbLogTableConfig> tableConfigs =
                 collectEngine.dbLogTableConfigs(target.rule().getCollectJson());
-        boolean dbEnabled = dbChangeSource != null && !tableConfigs.isEmpty()
-                && dbChangeSource.supports(method);
-        if (dbEnabled) {
-            dbChangeSource.begin(method, tableConfigs);
+        boolean dbEnabled = false;
+        if (dbChangeSource != null && !tableConfigs.isEmpty()) {
+            try {
+                dbEnabled = dbChangeSource.supports(method);
+                if (dbEnabled) {
+                    dbChangeSource.begin(method, tableConfigs);
+                }
+            } catch (RuntimeException e) {
+                dbEnabled = false;
+                count("audit.db.change.error");
+                log.warn("begin db change capture failed, method={}", method, e);
+            }
         }
 
         Object result = null;
@@ -97,7 +105,18 @@ public class AuditEngine implements AuditInterceptor {
             error = t;
         }
 
-        DbChanges changes = dbEnabled ? dbChangeSource.drain(method) : new DbChanges();
+        DbChanges changes = null;
+        if (dbEnabled) {
+            try {
+                changes = dbChangeSource.drain(method);
+            } catch (RuntimeException e) {
+                count("audit.db.change.error");
+                log.warn("drain db change capture failed, method={}", method, e);
+            }
+        }
+        if (changes == null) {
+            changes = new DbChanges();
+        }
         AuditEvent event = build(target, invocation, subject, result, error, changes, tableConfigs, start);
         if (event != null) {
             try {
