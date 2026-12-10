@@ -69,6 +69,8 @@ final class SqlSupport {
         try {
             PreparedStatement ps = connection.prepareStatement(sql);
             try {
+                // 让驱动在读取层限制行数，避免大结果集被整体物化到内存
+                ps.setMaxRows(fetch);
                 bindWhere(ps, boundSql, parameter, where);
                 ResultSet rs = ps.executeQuery();
                 try {
