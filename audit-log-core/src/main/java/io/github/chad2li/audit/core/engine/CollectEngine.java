@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.chad2li.audit.core.model.AuditSubject;
 import io.github.chad2li.audit.core.spi.AuditCollector;
 import io.github.chad2li.audit.core.spi.DbChanges;
+import io.github.chad2li.audit.core.spi.DbLogTableConfig;
 import io.github.chad2li.audit.core.spel.SpelSandbox;
 
 import java.util.ArrayList;
@@ -75,22 +76,39 @@ public class CollectEngine {
     }
 
     public List<String> dbLogTables(String collectJson) {
-        List<String> tables = new ArrayList<String>();
+        return new ArrayList<String>(dbLogTableConfigs(collectJson).keySet());
+    }
+
+    /**
+     * 从 collect_json 的 dbLog 配置解析每张表的采集参数。
+     * 解析失败时返回空 Map，由 collect 阶段记录配置错误。
+     */
+    public Map<String, DbLogTableConfig> dbLogTableConfigs(String collectJson) {
+        Map<String, DbLogTableConfig> configs = new LinkedHashMap<String, DbLogTableConfig>();
         if (collectJson == null || collectJson.trim().isEmpty()) {
-            return tables;
+            return configs;
         }
         try {
             Map<?, ?> config = mapper.readValue(collectJson, Map.class);
             Object dbLog = config.get("dbLog");
             if (dbLog instanceof Map) {
-                for (Object key : ((Map<?, ?>) dbLog).keySet()) {
-                    tables.add(String.valueOf(key));
+                for (Map.Entry<?, ?> entry : ((Map<?, ?>) dbLog).entrySet()) {
+                    Map<?, ?> tableConfig = entry.getValue() instanceof Map
+                            ? (Map<?, ?>) entry.getValue() : Collections.emptyMap();
+                    String primaryKey = stringValue(tableConfig.get("primaryKey"));
+                    int maxRows = intValue(tableConfig.get("maxRows"), DbLogTableConfig.DEFAULT_MAX_ROWS);
+                    configs.put(String.valueOf(entry.getKey()),
+                            new DbLogTableConfig(primaryKey, maxRows));
                 }
             }
         } catch (Exception ignored) {
             // invalid config is reported at collect time
         }
-        return tables;
+        return configs;
+    }
+
+    private String stringValue(Object value) {
+        return value == null ? null : String.valueOf(value);
     }
 
     private Object evaluateValue(Object value, Map<String, Object> variables, CollectContext context) {

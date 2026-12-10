@@ -5,9 +5,11 @@ DROP TABLE IF EXISTS audit_item;
 DROP TABLE IF EXISTS audit_rule;
 
 CREATE TABLE t_user (
-    id    BIGINT       NOT NULL PRIMARY KEY,
-    name  VARCHAR(64)  NOT NULL,
-    phone VARCHAR(32)
+    id           BIGINT       NOT NULL PRIMARY KEY,
+    name         VARCHAR(64)  NOT NULL,
+    phone        VARCHAR(32),
+    phone_cipher VARCHAR(256),
+    phone_iv     VARCHAR(64)
 );
 
 CREATE TABLE audit_log (

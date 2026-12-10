@@ -23,6 +23,9 @@ import io.github.chad2li.audit.core.spi.AuditContextProvider;
 import io.github.chad2li.audit.core.spi.AuditFailureHandler;
 import io.github.chad2li.audit.core.spi.AuditStore;
 import io.github.chad2li.audit.core.spi.DbChangeSource;
+import io.github.chad2li.audit.core.spi.DbColumnComparator;
+import io.github.chad2li.audit.core.spi.DbValueComparator;
+import io.github.chad2li.audit.core.spi.DbValueComparatorRegistry;
 import io.github.chad2li.audit.intercept.mybatis.MybatisDbChangeInterceptor;
 import io.github.chad2li.audit.intercept.mybatis.MybatisDbChangeSource;
 import io.github.chad2li.audit.storage.db.JdbcAuditCleaner;
@@ -45,6 +48,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.io.File;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 @Configuration
 @EnableAspectJAutoProxy(proxyTargetClass = true)
@@ -69,6 +74,43 @@ public class AuditAutoConfiguration {
     @ConditionalOnProperty(prefix = "audit.config", name = "db-enabled", havingValue = "true")
     public AuditConfigSource jdbcAuditConfigSource(JdbcTemplate jdbc) {
         return new JdbcAuditConfigSource(jdbc);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public DbValueComparatorRegistry dbValueComparatorRegistry() {
+        return new DbValueComparatorRegistry();
+    }
+
+    /**
+     * 收集所有 DbColumnComparator Bean，在单例初始化完成后一次性注册。
+     * 运行期只查注册表缓存，不逐次调用 supports 判断。
+     */
+    @Bean
+    public SmartInitializingSingleton auditDbValueComparatorRegistrar(
+            final DbValueComparatorRegistry registry,
+            final ObjectProvider<DbColumnComparator> columnComparators,
+            final ObjectProvider<DbValueComparator> allComparators) {
+        return new SmartInitializingSingleton() {
+            @Override public void afterSingletonsInstantiated() {
+                for (DbColumnComparator comparator : columnComparators) {
+                    Map<String, Set<String>> bindings = comparator.bindings();
+                    if (bindings == null || bindings.isEmpty()) {
+                        log.warn("DbColumnComparator {} declares no bindings, not registered",
+                                comparator.getClass().getName());
+                        continue;
+                    }
+                    registry.registerAll(bindings, comparator);
+                }
+                for (DbValueComparator comparator : allComparators) {
+                    if (!(comparator instanceof DbColumnComparator)) {
+                        log.warn("DbValueComparator {} has no bindings and is not auto-registered; "
+                                + "implement DbColumnComparator or register it manually",
+                                comparator.getClass().getName());
+                    }
+                }
+            }
+        };
     }
 
     @Bean
@@ -174,8 +216,9 @@ public class AuditAutoConfiguration {
     static class MybatisConfiguration {
         @Bean
         @ConditionalOnMissingBean
-        public MybatisDbChangeInterceptor mybatisDbChangeInterceptor() {
-            return new MybatisDbChangeInterceptor();
+        public MybatisDbChangeInterceptor mybatisDbChangeInterceptor(
+                DbValueComparatorRegistry comparatorRegistry) {
+            return new MybatisDbChangeInterceptor(comparatorRegistry);
         }
 
         @Bean

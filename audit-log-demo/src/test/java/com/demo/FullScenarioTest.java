@@ -19,9 +19,12 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.Timestamp;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -56,12 +59,26 @@ class FullScenarioTest {
 
     @BeforeAll
     static void start() {
-        context = new SpringApplicationBuilder(DemoApplication.class, ScenarioConfig.class)
-                .web(WebApplicationType.NONE)
-                .run("--audit.async=true",
-                        "--audit.queue-capacity=1000",
-                        "--audit.batch-size=10",
-                        "--audit.config.db-enabled=true");
+        SpringApplicationBuilder builder = new SpringApplicationBuilder(DemoApplication.class, ScenarioConfig.class)
+                .web(WebApplicationType.NONE);
+        List<String> args = new ArrayList<String>();
+        args.add("--audit.async=true");
+        args.add("--audit.queue-capacity=1000");
+        args.add("--audit.batch-size=10");
+        args.add("--audit.config.db-enabled=true");
+        String mysqlUrl = System.getProperty("audit.test.datasource.url");
+        if (mysqlUrl != null && !mysqlUrl.trim().isEmpty()) {
+            args.add("--spring.datasource.url=" + mysqlUrl);
+            args.add("--spring.datasource.driver-class-name=" + System.getProperty(
+                    "audit.test.datasource.driver", "com.mysql.cj.jdbc.Driver"));
+            args.add("--spring.datasource.username=" + System.getProperty(
+                    "audit.test.datasource.username", "root"));
+            args.add("--spring.datasource.password=" + System.getProperty(
+                    "audit.test.datasource.password", ""));
+            args.add("--spring.sql.init.schema-locations=" + System.getProperty(
+                    "audit.test.schema", "classpath:schema-mysql.sql"));
+        }
+        context = builder.run(args.toArray(new String[0]));
         userService = context.getBean(UserService.class);
         scenarioService = context.getBean(ScenarioService.class);
         jdbc = context.getBean(JdbcTemplate.class);
@@ -196,6 +213,35 @@ class FullScenarioTest {
         assertTrue(collect.contains("\"dbLog\""), collect);
         assertTrue(collect.contains("138****8000"), collect);
         assertTrue(collect.contains("\"name\":\"李四\""), collect);
+    }
+
+    @Test
+    void reencryptingSamePhoneProducesNoDbDiff() {
+        String iv = DemoPhoneCodec.newIv();
+        jdbc.update("UPDATE t_user SET phone_cipher = ?, phone_iv = ? WHERE id = 1",
+                DemoPhoneCodec.encrypt("13800138000", iv), iv);
+
+        userService.reencryptPhone(1L, "13800138000");
+
+        awaitCount(1);
+        String json = String.valueOf(latest("user.reencrypt").get("content_json"));
+        assertFalse(json.contains("phone_cipher"), json);
+        assertFalse(json.contains("\"rows\""), json);
+    }
+
+    @Test
+    void reencryptingDifferentPhoneRecordsOnlyCipher() {
+        String iv = DemoPhoneCodec.newIv();
+        jdbc.update("UPDATE t_user SET phone_cipher = ?, phone_iv = ? WHERE id = 1",
+                DemoPhoneCodec.encrypt("13800138000", iv), iv);
+
+        userService.reencryptPhone(1L, "13900139000");
+
+        awaitCount(1);
+        String json = String.valueOf(latest("user.reencrypt").get("content_json"));
+        assertTrue(json.contains("\"phone_cipher\""), json);
+        assertFalse(json.contains("\"phone_iv\""), json);
+        assertFalse(json.contains("13800138000"), json);
     }
 
     @Test

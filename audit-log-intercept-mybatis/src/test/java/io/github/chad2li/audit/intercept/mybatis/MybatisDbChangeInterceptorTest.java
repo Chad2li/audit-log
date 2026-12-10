@@ -1,6 +1,10 @@
 package io.github.chad2li.audit.intercept.mybatis;
 
 import io.github.chad2li.audit.core.spi.DbChanges;
+import io.github.chad2li.audit.core.spi.DbLogTableConfig;
+import io.github.chad2li.audit.core.spi.DbValueComparator;
+import io.github.chad2li.audit.core.spi.DbValueComparatorRegistry;
+import io.github.chad2li.audit.core.spi.DbValueContext;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Param;
@@ -24,11 +28,14 @@ import org.junit.jupiter.api.Test;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -41,6 +48,7 @@ class MybatisDbChangeInterceptorTest {
     private SqlSessionFactory factory;
     private SqlSession session;
     private TestMapper mapper;
+    private DbValueComparatorRegistry registry;
 
     interface TestMapper {
         @Insert("INSERT INTO t_user(id, name, age) VALUES (#{id}, #{name}, #{age})")
@@ -65,6 +73,17 @@ class MybatisDbChangeInterceptorTest {
         @Update("UPDATE t_log SET msg = #{msg} WHERE code = #{code}")
         int updateLog(@Param("code") String code, @Param("msg") String msg);
 
+        @Insert("INSERT INTO t_user(id, name, age, phone_cipher, phone_iv) "
+                + "VALUES (#{id}, #{name}, #{age}, #{cipher}, #{iv})")
+        int insertPhone(@Param("id") Long id, @Param("name") String name, @Param("age") Integer age,
+                        @Param("cipher") String cipher, @Param("iv") String iv);
+
+        @Update("UPDATE t_user SET phone_cipher = #{cipher}, phone_iv = #{iv} WHERE id = #{id}")
+        int updatePhone(@Param("id") Long id, @Param("cipher") String cipher, @Param("iv") String iv);
+
+        @Update("UPDATE t_uid SET name = #{name} WHERE uid = #{uid}")
+        int updateUid(@Param("uid") Long uid, @Param("name") String name);
+
         @Select("SELECT * FROM t_user WHERE id = #{id}")
         Map<String, Object> selectById(@Param("id") Long id);
     }
@@ -76,14 +95,18 @@ class MybatisDbChangeInterceptorTest {
              Statement statement = connection.createStatement()) {
             statement.execute("DROP TABLE IF EXISTS t_user");
             statement.execute("DROP TABLE IF EXISTS t_log");
-            statement.execute("CREATE TABLE t_user (id BIGINT PRIMARY KEY, name VARCHAR(64), age INT)");
+            statement.execute("DROP TABLE IF EXISTS t_uid");
+            statement.execute("CREATE TABLE t_user (id BIGINT PRIMARY KEY, name VARCHAR(64), age INT, "
+                    + "phone_cipher VARCHAR(128), phone_iv VARCHAR(64))");
             statement.execute("CREATE TABLE t_log (code VARCHAR(64) PRIMARY KEY, msg VARCHAR(64))");
+            statement.execute("CREATE TABLE t_uid (uid BIGINT PRIMARY KEY, id BIGINT, name VARCHAR(64))");
         }
         UnpooledDataSource dataSource = new UnpooledDataSource("org.h2.Driver", URL, "sa", "");
         Environment environment = new Environment("test", new JdbcTransactionFactory(), dataSource);
         Configuration configuration = new Configuration(environment);
         configuration.addMapper(TestMapper.class);
-        configuration.addInterceptor(new MybatisDbChangeInterceptor());
+        registry = new DbValueComparatorRegistry();
+        configuration.addInterceptor(new MybatisDbChangeInterceptor(registry));
         factory = new SqlSessionFactoryBuilder().build(configuration);
         session = factory.openSession();
         mapper = session.getMapper(TestMapper.class);
@@ -329,5 +352,149 @@ class MybatisDbChangeInterceptorTest {
         DbChanges changes = DbChangeScope.drain();
         assertTrue(changes.isEmpty());
         assertFalse(changes.getTables().containsKey("t_user"));
+    }
+
+    @Test
+    void comparatorSuppressesRandomCiphertextAndCompanionColumn() {
+        seedPhone(1L, "alice", 20, "iv1|alice", "iv1");
+        final List<String> observed = new ArrayList<String>();
+        registry.registerAll(bindings("t_user", "phone_cipher", "phone_iv"), new DbValueComparator() {
+            @Override public Set<String> compare(DbValueContext context) {
+                observed.add(context.getTable() + "." + context.getColumn());
+                String before = decrypt(context.getOriginalValue("phone_cipher"));
+                String after = decrypt(context.getUpdatedValue("phone_cipher"));
+                return before.equals(after)
+                        ? Collections.<String>emptySet() : Collections.singleton("phone_cipher");
+            }
+        });
+        DbChangeScope.begin(Collections.singleton("t_user"));
+
+        mapper.updatePhone(1L, "iv2|alice", "iv2");
+        session.commit();
+
+        assertTrue(DbChangeScope.drain().getTables().isEmpty());
+        assertTrue(observed.contains("t_user.phone_cipher"));
+        assertTrue(observed.contains("t_user.phone_iv"));
+    }
+
+    @Test
+    void comparatorOnlyRecordsDecidedFieldsWhenPlaintextChanges() {
+        seedPhone(1L, "alice", 20, "iv1|alice", "iv1");
+        registry.registerAll(bindings("t_user", "phone_cipher", "phone_iv"), new DbValueComparator() {
+            @Override public Set<String> compare(DbValueContext context) {
+                String before = decrypt(context.getOriginalValue("phone_cipher"));
+                String after = decrypt(context.getUpdatedValue("phone_cipher"));
+                return before.equals(after)
+                        ? Collections.<String>emptySet() : Collections.singleton("phone_cipher");
+            }
+        });
+        DbChangeScope.begin(Collections.singleton("t_user"));
+
+        mapper.updatePhone(1L, "iv2|bob", "iv2");
+        session.commit();
+
+        List<DbChanges.RowDiff> rows = DbChangeScope.drain().getTables().get("t_user");
+        assertEquals(1, rows.size());
+        assertEquals(Collections.singleton("phone_cipher"), rows.get(0).getUpdate().keySet());
+        assertEquals("iv2|bob", rows.get(0).getUpdate().get("phone_cipher"));
+        assertEquals("iv1|alice", rows.get(0).getOriginal().get("phone_cipher"));
+    }
+
+    @Test
+    void comparatorCanRecordMultipleFieldsAndMarksThemHandled() {
+        seedPhone(1L, "alice", 20, "iv1|alice", "iv1");
+        registry.register("t_user", "phone_cipher", new DbValueComparator() {
+            @Override public Set<String> compare(DbValueContext context) {
+                return new HashSet<String>(Arrays.asList("phone_cipher", "phone_iv"));
+            }
+        });
+        registry.register("t_user", "phone_iv", new DbValueComparator() {
+            @Override public Set<String> compare(DbValueContext context) {
+                throw new AssertionError("phone_iv should be handled by phone_cipher comparator");
+            }
+        });
+        DbChangeScope.begin(Collections.singleton("t_user"));
+
+        mapper.updatePhone(1L, "iv2|alice", "iv2");
+        session.commit();
+
+        List<DbChanges.RowDiff> rows = DbChangeScope.drain().getTables().get("t_user");
+        assertEquals(1, rows.size());
+        assertEquals(new HashSet<String>(Arrays.asList("phone_cipher", "phone_iv")),
+                rows.get(0).getUpdate().keySet());
+        assertEquals("iv2|alice", rows.get(0).getUpdate().get("phone_cipher"));
+        assertEquals("iv2", rows.get(0).getUpdate().get("phone_iv"));
+    }
+
+    @Test
+    void comparatorFailureFallsBackToRecordingTheColumn() {
+        seedPhone(1L, "alice", 20, "iv1|alice", "iv1");
+        registry.register("t_user", "phone_iv", new DbValueComparator() {
+            @Override public Set<String> compare(DbValueContext context) {
+                throw new IllegalStateException("decrypt failed");
+            }
+        });
+        DbChangeScope.begin(Collections.singleton("t_user"));
+
+        mapper.updatePhone(1L, "iv2|alice", "iv2");
+        session.commit();
+
+        List<DbChanges.RowDiff> rows = DbChangeScope.drain().getTables().get("t_user");
+        assertEquals(1, rows.size());
+        assertEquals("iv2", rows.get(0).getUpdate().get("phone_iv"));
+        assertEquals("iv2|alice", rows.get(0).getUpdate().get("phone_cipher"));
+    }
+
+    @Test
+    void primaryKeyFromTableConfigIsUsedForPostUpdateLookup() throws Exception {
+        try (Connection connection = DriverManager.getConnection(URL, "sa", "");
+             Statement statement = connection.createStatement()) {
+            statement.execute("INSERT INTO t_uid(uid, id, name) VALUES (1, 999, 'alice')");
+        }
+        Map<String, DbLogTableConfig> configs = new LinkedHashMap<String, DbLogTableConfig>();
+        configs.put("t_uid", new DbLogTableConfig("uid", 100));
+        DbChangeScope.begin(configs);
+
+        mapper.updateUid(1L, "bob");
+        session.commit();
+
+        List<DbChanges.RowDiff> rows = DbChangeScope.drain().getTables().get("t_uid");
+        assertEquals(1, rows.size());
+        assertEquals(1L, ((Number) rows.get(0).getOriginal().get("uid")).longValue());
+        assertEquals(999L, ((Number) rows.get(0).getOriginal().get("id")).longValue());
+        assertEquals("bob", rows.get(0).getUpdate().get("name"));
+    }
+
+    @Test
+    void maxRowsFromTableConfigLimitsOriginalLookup() {
+        seed(1L, "alice", 20);
+        seed(2L, "alice", 30);
+        Map<String, DbLogTableConfig> configs = new LinkedHashMap<String, DbLogTableConfig>();
+        configs.put("t_user", new DbLogTableConfig("id", 1));
+        DbChangeScope.begin(configs);
+
+        assertEquals(2, mapper.updateAgeByName("alice", 40));
+        session.commit();
+
+        List<DbChanges.RowDiff> rows = DbChangeScope.drain().getTables().get("t_user");
+        assertEquals(1, rows.size());
+        assertEquals(40, ((Number) rows.get(0).getUpdate().get("age")).intValue());
+    }
+
+    private void seedPhone(long id, String name, int age, String cipher, String iv) {
+        mapper.insertPhone(id, name, age, cipher, iv);
+        session.commit();
+    }
+
+    private static String decrypt(Object cipher) {
+        String value = String.valueOf(cipher);
+        int index = value.indexOf('|');
+        return index < 0 ? value : value.substring(index + 1);
+    }
+
+    private static Map<String, Set<String>> bindings(String table, String... columns) {
+        Map<String, Set<String>> bindings = new LinkedHashMap<String, Set<String>>();
+        bindings.put(table, new HashSet<String>(Arrays.asList(columns)));
+        return bindings;
     }
 }
