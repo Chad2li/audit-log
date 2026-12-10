@@ -22,13 +22,13 @@
 <dependency>
   <groupId>io.github.chad2li</groupId>
   <artifactId>audit-log-spring-boot-starter</artifactId>
-  <version>1.0.0</version>
+  <version>1.0.1</version>
 </dependency>
 <!-- 需要表级变更采集时 -->
 <dependency>
   <groupId>io.github.chad2li</groupId>
   <artifactId>audit-log-intercept-mybatis</artifactId>
-  <version>1.0.0</version>
+  <version>1.0.1</version>
 </dependency>
 ```
 

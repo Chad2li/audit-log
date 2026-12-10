@@ -3,7 +3,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>io.github.chad2li</groupId>
   <artifactId>audit-log-parent</artifactId>
-  <version>1.0.0</version>
+  <version>1.0.1</version>
   <packaging>pom</packaging>
   <name>audit-log-parent</name>
   <description>Audit log SDK for compliance and security auditing</description>
