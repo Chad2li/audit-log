@@ -7,6 +7,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.locks.ReadWriteLock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
  * 列级比较器注册表。运行期按 {@code (table, column)} 查缓存，不逐次做支持性判断。
@@ -16,6 +18,9 @@ import java.util.concurrent.ConcurrentMap;
  *
  * <p>Spring 环境下由自动配置收集所有 {@link DbColumnComparator} Bean 并调用
  * {@link #registerAll(Map, DbValueComparator)}；非 Spring 环境可手动使用本类。</p>
+ *
+ * <p>查询与注册可以并发进行：查询使用读锁并从缓存解析，注册使用写锁并清空缓存，
+ * 避免查询线程在注册瞬间把旧结果（尤其是“无比较器”）永久写入缓存。</p>
  */
 public final class DbValueComparatorRegistry {
     private static final String ANY = "*";
@@ -24,18 +29,24 @@ public final class DbValueComparatorRegistry {
             new ConcurrentHashMap<String, DbValueComparator>();
     private final ConcurrentMap<String, Optional<DbValueComparator>> cache =
             new ConcurrentHashMap<String, Optional<DbValueComparator>>();
+    private final ReadWriteLock lock = new ReentrantReadWriteLock();
 
     public void register(String table, String column, DbValueComparator comparator) {
         if (comparator == null) {
             throw new IllegalArgumentException("comparator must not be null");
         }
-        String key = key(table, column);
-        DbValueComparator existing = comparators.putIfAbsent(key, comparator);
-        if (existing != null && existing != comparator) {
-            throw new IllegalArgumentException("duplicate comparator binding: "
-                    + normalize(table) + "." + normalize(column));
+        lock.writeLock().lock();
+        try {
+            String key = key(table, column);
+            DbValueComparator existing = comparators.putIfAbsent(key, comparator);
+            if (existing != null && existing != comparator) {
+                throw new IllegalArgumentException("duplicate comparator binding: "
+                        + normalize(table) + "." + normalize(column));
+            }
+            cache.clear();
+        } finally {
+            lock.writeLock().unlock();
         }
-        cache.clear();
     }
 
     /**
@@ -48,32 +59,37 @@ public final class DbValueComparatorRegistry {
         if (comparator == null) {
             throw new IllegalArgumentException("comparator must not be null");
         }
-        Map<String, DbValueComparator> pending = new LinkedHashMap<String, DbValueComparator>();
-        for (Map.Entry<String, Set<String>> entry : bindings.entrySet()) {
-            if (entry.getValue() == null) {
-                continue;
-            }
-            for (String column : entry.getValue()) {
-                if (column == null || column.trim().isEmpty()) {
+        lock.writeLock().lock();
+        try {
+            Map<String, DbValueComparator> pending = new LinkedHashMap<String, DbValueComparator>();
+            for (Map.Entry<String, Set<String>> entry : bindings.entrySet()) {
+                if (entry.getValue() == null) {
                     continue;
                 }
-                String key = key(entry.getKey(), column);
-                DbValueComparator existing = comparators.get(key);
-                if (existing != null && existing != comparator) {
-                    throw new IllegalArgumentException("duplicate comparator binding: "
-                            + normalize(entry.getKey()) + "." + normalize(column));
+                for (String column : entry.getValue()) {
+                    if (column == null || column.trim().isEmpty()) {
+                        continue;
+                    }
+                    String key = key(entry.getKey(), column);
+                    DbValueComparator existing = comparators.get(key);
+                    if (existing != null && existing != comparator) {
+                        throw new IllegalArgumentException("duplicate comparator binding: "
+                                + normalize(entry.getKey()) + "." + normalize(column));
+                    }
+                    DbValueComparator previous = pending.get(key);
+                    if (previous != null && previous != comparator) {
+                        throw new IllegalArgumentException("duplicate comparator binding: "
+                                + normalize(entry.getKey()) + "." + normalize(column));
+                    }
+                    pending.put(key, comparator);
                 }
-                DbValueComparator previous = pending.get(key);
-                if (previous != null && previous != comparator) {
-                    throw new IllegalArgumentException("duplicate comparator binding: "
-                            + normalize(entry.getKey()) + "." + normalize(column));
-                }
-                pending.put(key, comparator);
             }
-        }
-        if (!pending.isEmpty()) {
-            comparators.putAll(pending);
-            cache.clear();
+            if (!pending.isEmpty()) {
+                comparators.putAll(pending);
+                cache.clear();
+            }
+        } finally {
+            lock.writeLock().unlock();
         }
     }
 
@@ -87,15 +103,17 @@ public final class DbValueComparatorRegistry {
         String normalizedTable = normalize(table);
         String normalizedColumn = normalize(column);
         String cacheKey = normalizedTable + '\u0000' + normalizedColumn;
-        Optional<DbValueComparator> cached = cache.get(cacheKey);
-        if (cached == null) {
-            cached = Optional.ofNullable(resolve(normalizedTable, normalizedColumn));
-            Optional<DbValueComparator> previous = cache.putIfAbsent(cacheKey, cached);
-            if (previous != null) {
-                cached = previous;
+        lock.readLock().lock();
+        try {
+            Optional<DbValueComparator> cached = cache.get(cacheKey);
+            if (cached == null) {
+                cached = Optional.ofNullable(resolve(normalizedTable, normalizedColumn));
+                cache.put(cacheKey, cached);
             }
+            return cached.orElse(null);
+        } finally {
+            lock.readLock().unlock();
         }
-        return cached.orElse(null);
     }
 
     public boolean isEmpty() {
