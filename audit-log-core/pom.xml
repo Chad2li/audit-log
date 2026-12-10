@@ -4,6 +4,8 @@
   <parent><groupId>io.github.chad2li</groupId><artifactId>audit-log-parent</artifactId><version>1.0.0</version></parent>
   <artifactId>audit-log-core</artifactId>
   <name>audit-log-core</name>
+  <description>Core domain model, SPI, rule engine and delivery</description>
+  <url>https://github.com/chad2li/audit-log</url>
   <dependencies>
     <dependency><groupId>org.springframework</groupId><artifactId>spring-context</artifactId></dependency>
     <dependency><groupId>org.springframework</groupId><artifactId>spring-aop</artifactId></dependency>
