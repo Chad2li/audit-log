@@ -3,6 +3,9 @@
   <modelVersion>4.0.0</modelVersion>
   <parent><groupId>io.github.chad2li</groupId><artifactId>audit-log-parent</artifactId><version>1.0.0</version></parent>
   <artifactId>audit-log-autoconfigure</artifactId>
+  <name>audit-log-autoconfigure</name>
+  <description>Spring Boot auto-configuration for audit-log</description>
+  <url>https://github.com/chad2li/audit-log</url>
   <dependencies>
     <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-core</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-config-annotation</artifactId><version>${project.version}</version></dependency>

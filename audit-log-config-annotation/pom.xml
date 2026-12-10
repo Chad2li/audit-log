@@ -3,6 +3,9 @@
   <modelVersion>4.0.0</modelVersion>
   <parent><groupId>io.github.chad2li</groupId><artifactId>audit-log-parent</artifactId><version>1.0.0</version></parent>
   <artifactId>audit-log-config-annotation</artifactId>
+  <name>audit-log-config-annotation</name>
+  <description>Annotation based audit configuration source</description>
+  <url>https://github.com/chad2li/audit-log</url>
   <dependencies>
     <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-core</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>org.springframework</groupId><artifactId>spring-context</artifactId></dependency>

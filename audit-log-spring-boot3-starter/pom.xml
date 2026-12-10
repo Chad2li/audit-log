@@ -3,6 +3,9 @@
   <modelVersion>4.0.0</modelVersion>
   <parent><groupId>io.github.chad2li</groupId><artifactId>audit-log-parent</artifactId><version>1.0.0</version></parent>
   <artifactId>audit-log-spring-boot3-starter</artifactId>
+  <name>audit-log-spring-boot3-starter</name>
+  <description>Spring Boot 3.x starter for audit-log</description>
+  <url>https://github.com/chad2li/audit-log</url>
   <dependencies>
     <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-autoconfigure</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-autoconfigure</artifactId><version>${spring.boot3.version}</version></dependency>
