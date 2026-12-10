@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS audit_log_extra (
     event_id               VARCHAR(64)  NOT NULL,
     title                  VARCHAR(512),
     content                VARCHAR(4096),
-    content_json           TEXT,
+    content_json           MEDIUMTEXT,
     content_schema_version INT          NOT NULL DEFAULT 1,
     created_at             DATETIME(3)  NOT NULL,
     PRIMARY KEY (event_id)
