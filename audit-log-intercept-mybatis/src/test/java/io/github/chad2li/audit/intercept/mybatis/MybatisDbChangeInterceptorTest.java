@@ -84,6 +84,9 @@ class MybatisDbChangeInterceptorTest {
         @Update("UPDATE t_uid SET name = #{name} WHERE uid = #{uid}")
         int updateUid(@Param("uid") Long uid, @Param("name") String name);
 
+        @Update("UPDATE t_special SET name = #{name} WHERE `user-id` = #{userId}")
+        int updateSpecial(@Param("userId") Long userId, @Param("name") String name);
+
         @Select("SELECT * FROM t_user WHERE id = #{id}")
         Map<String, Object> selectById(@Param("id") Long id);
     }
@@ -96,10 +99,12 @@ class MybatisDbChangeInterceptorTest {
             statement.execute("DROP TABLE IF EXISTS t_user");
             statement.execute("DROP TABLE IF EXISTS t_log");
             statement.execute("DROP TABLE IF EXISTS t_uid");
+            statement.execute("DROP TABLE IF EXISTS t_special");
             statement.execute("CREATE TABLE t_user (id BIGINT PRIMARY KEY, name VARCHAR(64), age INT, "
                     + "phone_cipher VARCHAR(128), phone_iv VARCHAR(64))");
             statement.execute("CREATE TABLE t_log (code VARCHAR(64) PRIMARY KEY, msg VARCHAR(64))");
             statement.execute("CREATE TABLE t_uid (uid BIGINT PRIMARY KEY, id BIGINT, name VARCHAR(64))");
+            statement.execute("CREATE TABLE t_special (`user-id` BIGINT PRIMARY KEY, id BIGINT, name VARCHAR(64))");
         }
         UnpooledDataSource dataSource = new UnpooledDataSource("org.h2.Driver", URL, "sa", "");
         Environment environment = new Environment("test", new JdbcTransactionFactory(), dataSource);
@@ -496,6 +501,26 @@ class MybatisDbChangeInterceptorTest {
         DbChanges changes = DbChangeScope.drain();
         assertTrue(changes.getTruncated().isEmpty());
         assertEquals(2, changes.getTables().get("t_user").size());
+    }
+
+    @Test
+    void specialPrimaryKeyColumnIsQuotedAndDoesNotFallBackToId() throws Exception {
+        try (Connection connection = DriverManager.getConnection(URL, "sa", "");
+             Statement statement = connection.createStatement()) {
+            statement.execute("INSERT INTO t_special (`user-id`, id, name) VALUES (1, 100, 'alice')");
+            statement.execute("INSERT INTO t_special (`user-id`, id, name) VALUES (2, 1, 'wrong')");
+        }
+        Map<String, DbLogTableConfig> configs = new LinkedHashMap<String, DbLogTableConfig>();
+        configs.put("t_special", new DbLogTableConfig("user-id", 100));
+        DbChangeScope.begin(configs);
+
+        assertEquals(1, mapper.updateSpecial(1L, "bob"));
+        session.commit();
+
+        List<DbChanges.RowDiff> rows = DbChangeScope.drain().getTables().get("t_special");
+        assertEquals(1, rows.size());
+        assertEquals("alice", rows.get(0).getOriginal().get("name"));
+        assertEquals("bob", rows.get(0).getUpdate().get("name"));
     }
 
     private void seedPhone(long id, String name, int age, String cipher, String iv) {

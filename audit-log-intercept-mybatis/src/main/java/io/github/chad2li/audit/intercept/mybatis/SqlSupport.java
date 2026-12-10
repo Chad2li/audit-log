@@ -112,10 +112,14 @@ final class SqlSupport {
     }
 
     static Map<String, Object> queryById(Connection connection, String table, String primaryKey, Object id) {
+        String column = quoteIdentifier(connection, primaryKey);
+        if (column == null) {
+            throw new IllegalArgumentException("invalid primary key: " + primaryKey);
+        }
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
         try {
             PreparedStatement ps = connection.prepareStatement(
-                    "SELECT * FROM " + table + " WHERE " + identifier(primaryKey) + " = ?");
+                    "SELECT * FROM " + table + " WHERE " + column + " = ?");
             try {
                 ps.setObject(1, id);
                 ResultSet rs = ps.executeQuery();
@@ -142,13 +146,17 @@ final class SqlSupport {
         StringBuilder where = new StringBuilder();
         List<Object> values = new ArrayList<Object>();
         for (Map.Entry<String, Object> entry : row.entrySet()) {
+            String column = quoteIdentifier(connection, entry.getKey());
+            if (column == null) {
+                throw new IllegalArgumentException("invalid column: " + entry.getKey());
+            }
             if (where.length() > 0) {
                 where.append(" AND ");
             }
             if (entry.getValue() == null) {
-                where.append(entry.getKey()).append(" IS NULL");
+                where.append(column).append(" IS NULL");
             } else {
-                where.append(entry.getKey()).append(" = ?");
+                where.append(column).append(" = ?");
                 values.add(entry.getValue());
             }
         }
@@ -174,13 +182,34 @@ final class SqlSupport {
     }
 
     /**
-     * 只允许简单标识符，避免配置里的 primaryKey 被拼进 SQL。
+     * 按数据库的标识符引用符（MySQL 为反引号）引用列名，支持保留字和包含
+     * 连字符等特殊字符的列名。无法安全引用时返回 {@code null}，绝不回退为
+     * 其他列名。
      */
-    static String identifier(String name) {
-        if (name != null && name.matches("[A-Za-z_][A-Za-z0-9_]*")) {
-            return name;
+    static String quoteIdentifier(Connection connection, String name) {
+        if (name == null || name.isEmpty()) {
+            return null;
         }
-        return "id";
+        String quote = "";
+        try {
+            String value = connection.getMetaData().getIdentifierQuoteString();
+            if (value != null) {
+                quote = value.trim();
+            }
+        } catch (Exception ignored) {
+            // fall through to plain identifier handling
+        }
+        if (quote.isEmpty()) {
+            return isPlainIdentifier(name) ? name : null;
+        }
+        if (name.contains(quote)) {
+            return null;
+        }
+        return quote + name + quote;
+    }
+
+    static boolean isPlainIdentifier(String name) {
+        return name != null && name.matches("[A-Za-z_][A-Za-z0-9_]*");
     }
 
     static void bindWhere(PreparedStatement ps, BoundSql boundSql, Object parameter, String where) throws Exception {
