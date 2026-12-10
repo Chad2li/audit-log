@@ -94,13 +94,13 @@ public class PhoneComparator implements DbColumnComparator {
 - 空集合表示未变化；比较器异常按“当前列已变更”处理。
 - `bindings()` 支持 `"*"` 通配；同一 `(table, column)` 重复绑定会在启动时失败。
 - 非 Spring 环境可用 `DbValueComparatorRegistry` 手动注册，并传给 `MybatisDbChangeInterceptor`。
-- SDK 不包含任何加密/IV 语义，列组只是“同一比较器负责的列集合”，同样适用于金额+币种、拆分字段等场景。
+- SDK 不包含任何加密/IV 语义；这里只是“同一比较器负责的列集合”，不存在独立的“列组”实体，同样适用于金额+币种、拆分字段等场景。
 
 ## 运行语义
 
 - **两级 priority**：每个 item 先按 `rule.priority` 取一条 rule，再按 `item.priority` 取一个 item；一次方法调用最多产生 1 条日志。
 - **租户**：`tenant_id` 空串表示默认租户；租户规则覆盖同 `rule_code` 的默认规则，由 `AuditContextProvider` 提供当前主体。
-- **dbLog**：UPDATE 按原 SQL 的 WHERE 查 `original`（含全部列），执行后按主键（无主键时用 original 去重后的整行）回查并逐列 diff，`update` 只放变化列；INSERT 的 `original` 为空；DELETE 的 `update` 为空。采集失败写 `_skipped`，不影响业务。
+- **dbLog**：UPDATE 按原 SQL 的 WHERE 查 `original`（含全部列），执行后按 `primaryKey`（默认 `id`；缺失时用 original 去掉 SET 列后的整行）回查并逐列 diff，`update` 只放变化列；INSERT 的 `original` 为空；DELETE 的 `update` 为空。采集失败写 `_skipped`，不影响业务。
 - **采集过滤**：`dbLog.<table>` 支持 `includeColumns` → `ignoreColumns` → `maskColumns`；`maxRows` 超限时该表退化为 `{"truncated": true, "rowCount": N}`。
 - **事务**：`ALWAYS` 在事务回滚时记录 `status=ROLLED_BACK`；`ON_COMMIT` 仅提交后投递；无事务时立即投递。
 - **失败隔离**：审计侧任何异常都不改变业务返回值/异常；存储重试后进入 `AuditFailureHandler`，默认写本地死信文件。
