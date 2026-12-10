@@ -18,10 +18,14 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.sql.Connection;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+
+import javax.sql.DataSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -58,7 +62,7 @@ class FullScenarioTest {
     }
 
     @BeforeAll
-    static void start() {
+    static void start() throws Exception {
         SpringApplicationBuilder builder = new SpringApplicationBuilder(DemoApplication.class, ScenarioConfig.class)
                 .web(WebApplicationType.NONE);
         List<String> args = new ArrayList<String>();
@@ -79,6 +83,17 @@ class FullScenarioTest {
                     "audit.test.schema", "classpath:schema-mysql.sql"));
         }
         context = builder.run(args.toArray(new String[0]));
+        if (mysqlUrl != null && !mysqlUrl.trim().isEmpty()) {
+            Connection connection = context.getBean(DataSource.class).getConnection();
+            try {
+                String product = connection.getMetaData().getDatabaseProductName();
+                assertTrue(product != null
+                                && product.toLowerCase(Locale.ROOT).contains("mysql"),
+                        "expected MySQL integration test, but connected to " + product);
+            } finally {
+                connection.close();
+            }
+        }
         userService = context.getBean(UserService.class);
         scenarioService = context.getBean(ScenarioService.class);
         jdbc = context.getBean(JdbcTemplate.class);
