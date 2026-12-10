@@ -21,7 +21,6 @@ import org.slf4j.LoggerFactory;
 import java.sql.Connection;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -165,13 +164,9 @@ public class MybatisDbChangeInterceptor implements Interceptor {
     private Map<String, Object> changedColumns(String table, Map<String, Object> original,
                                                Map<String, Object> updated) {
         Map<String, Object> changed = new LinkedHashMap<String, Object>();
-        Set<String> handled = new HashSet<String>();
         DbLogTableConfig tableConfig = DbChangeScope.options(table);
         for (Map.Entry<String, Object> entry : original.entrySet()) {
             String column = entry.getKey();
-            if (handled.contains(column)) {
-                continue;
-            }
             DbValueComparator comparator = comparators.get(table, column);
             if (comparator == null) {
                 Object now = updated.get(column);
@@ -201,7 +196,6 @@ public class MybatisDbChangeInterceptor implements Interceptor {
                     continue;
                 }
                 changed.put(field, updated.get(field));
-                handled.add(field);
             }
         }
         return changed;
