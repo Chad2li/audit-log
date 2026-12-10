@@ -28,6 +28,9 @@ import java.util.Map;
 
 public class AuditEngine implements AuditInterceptor {
     private static final Logger log = LoggerFactory.getLogger(AuditEngine.class);
+    private static final int TITLE_MAX = 512;
+    private static final int CONTENT_MAX = 4096;
+    private static final int ERROR_MSG_MAX = 1024;
 
     private final SnapshotManager snapshots;
     private final RuleMatcher matcher;
@@ -193,13 +196,13 @@ public class AuditEngine implements AuditInterceptor {
             event.setItemCode(target.item().getItemCode());
             event.setRuleCode(target.rule().getRuleCode());
             event.setModule(target.item().getModule());
-            event.setTitle(renderEngine.render(target.item().getTitleSpel(), renderContext));
-            event.setContent(renderEngine.render(target.item().getContentSpel(), renderContext));
+            event.setTitle(trim(renderEngine.render(target.item().getTitleSpel(), renderContext), TITLE_MAX));
+            event.setContent(trim(renderEngine.render(target.item().getContentSpel(), renderContext), CONTENT_MAX));
             event.setContentJson(content);
             event.setStatus(error == null ? AuditEvent.Status.SUCCESS : AuditEvent.Status.FAILED);
             if (error != null) {
                 event.setErrorType(error.getClass().getName());
-                event.setErrorMsg(trim(error.getMessage(), 1024));
+                event.setErrorMsg(trim(error.getMessage(), ERROR_MSG_MAX));
             }
             event.setOperatorId(subject.getOperatorId());
             event.setOperatorName(subject.getOperatorName());
