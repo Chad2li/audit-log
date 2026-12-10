@@ -14,6 +14,7 @@ import io.github.chad2li.audit.core.spi.AuditInvocation;
 import io.github.chad2li.audit.core.spi.AuditMetrics;
 import io.github.chad2li.audit.core.spi.DbChangeSource;
 import io.github.chad2li.audit.core.spi.DbChanges;
+import io.github.chad2li.audit.core.spi.DbLogTableConfig;
 import io.github.chad2li.audit.core.spel.AuditSpelException;
 import io.github.chad2li.audit.core.spel.SpelSandbox;
 import org.slf4j.Logger;
@@ -24,8 +25,6 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.HashSet;
 
 public class AuditEngine implements AuditInterceptor {
     private static final Logger log = LoggerFactory.getLogger(AuditEngine.class);
@@ -82,10 +81,12 @@ public class AuditEngine implements AuditInterceptor {
             return invocation.proceed();
         }
 
-        Set<String> tables = new HashSet<String>(collectEngine.dbLogTables(target.rule().getCollectJson()));
-        boolean dbEnabled = dbChangeSource != null && !tables.isEmpty() && dbChangeSource.supports(method);
+        Map<String, DbLogTableConfig> tableConfigs =
+                collectEngine.dbLogTableConfigs(target.rule().getCollectJson());
+        boolean dbEnabled = dbChangeSource != null && !tableConfigs.isEmpty()
+                && dbChangeSource.supports(method);
         if (dbEnabled) {
-            dbChangeSource.begin(method, tables);
+            dbChangeSource.begin(method, tableConfigs);
         }
 
         Object result = null;
@@ -97,7 +98,7 @@ public class AuditEngine implements AuditInterceptor {
         }
 
         DbChanges changes = dbEnabled ? dbChangeSource.drain(method) : new DbChanges();
-        AuditEvent event = build(target, invocation, subject, result, error, changes, start);
+        AuditEvent event = build(target, invocation, subject, result, error, changes, tableConfigs, start);
         if (event != null) {
             try {
                 deliver(event);
@@ -143,7 +144,8 @@ public class AuditEngine implements AuditInterceptor {
     }
 
     private AuditEvent build(SelectedRule target, AuditInvocation invocation, AuditSubject subject,
-                             Object result, Throwable error, DbChanges changes, long start) {
+                             Object result, Throwable error, DbChanges changes,
+                             Map<String, DbLogTableConfig> tableConfigs, long start) {
         try {
             CollectContext collectContext = new CollectContext();
             collectContext.setArgs(invocation.args());
@@ -188,7 +190,7 @@ public class AuditEngine implements AuditInterceptor {
             event.setCostMs(Integer.valueOf((int) Math.min(Integer.MAX_VALUE, System.currentTimeMillis() - start)));
             event.setRuleRevision(Long.valueOf(target.rule().getRevision()));
             event.setItemRevision(Long.valueOf(target.item().getRevision()));
-            event.setTargetKey(targetKey(changes));
+            event.setTargetKey(targetKey(changes, tableConfigs));
             count("audit.event.total");
             return event;
         } catch (RuntimeException e) {
@@ -271,15 +273,23 @@ public class AuditEngine implements AuditInterceptor {
         return map;
     }
 
-    private String targetKey(DbChanges changes) {
+    private String targetKey(DbChanges changes, Map<String, DbLogTableConfig> tableConfigs) {
         if (changes == null) {
             return null;
         }
-        for (List<DbChanges.RowDiff> rows : changes.getTables().values()) {
-            if (!rows.isEmpty()) {
-                Object id = rows.get(0).getOriginal().get("id");
-                return id == null ? null : String.valueOf(id);
+        for (Map.Entry<String, List<DbChanges.RowDiff>> entry : changes.getTables().entrySet()) {
+            List<DbChanges.RowDiff> rows = entry.getValue();
+            if (rows.isEmpty()) {
+                continue;
             }
+            DbLogTableConfig config = tableConfigs == null ? null : tableConfigs.get(entry.getKey());
+            String primaryKey = config == null ? "id" : config.getPrimaryKey();
+            DbChanges.RowDiff row = rows.get(0);
+            Object id = row.getOriginal().get(primaryKey);
+            if (id == null) {
+                id = row.getUpdate().get(primaryKey);
+            }
+            return id == null ? null : String.valueOf(id);
         }
         return null;
     }

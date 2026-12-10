@@ -13,6 +13,9 @@ import io.github.chad2li.audit.core.spi.AuditConfigSource;
 import io.github.chad2li.audit.core.spi.AuditContextProvider;
 import io.github.chad2li.audit.core.spi.AuditInvocation;
 import io.github.chad2li.audit.core.spi.AuditSnapshot;
+import io.github.chad2li.audit.core.spi.DbChangeSource;
+import io.github.chad2li.audit.core.spi.DbChanges;
+import io.github.chad2li.audit.core.spi.DbLogTableConfig;
 import io.github.chad2li.audit.core.spel.SpelSandbox;
 import org.junit.jupiter.api.Test;
 
@@ -22,6 +25,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -54,6 +58,11 @@ class AuditEngineTest {
     }
 
     private AuditEngine engine(List<AuditRule> rules, Map<Long, AuditItem> items, AuditDispatcher dispatcher) {
+        return engine(rules, items, dispatcher, null);
+    }
+
+    private AuditEngine engine(List<AuditRule> rules, Map<Long, AuditItem> items, AuditDispatcher dispatcher,
+                               DbChangeSource dbChangeSource) {
         final AuditSnapshot snapshot = new io.github.chad2li.audit.core.snapshot.DefaultAuditSnapshot(
                 1, rules, Collections.<String, List<AuditRule>>emptyMap(), items);
         AuditConfigSource source = new AuditConfigSource() {
@@ -72,7 +81,7 @@ class AuditEngineTest {
                 return s;
             }
         };
-        return new AuditEngine(manager, new RuleMatcher(), sandbox, collect, render, provider, null,
+        return new AuditEngine(manager, new RuleMatcher(), sandbox, collect, render, provider, dbChangeSource,
                 dispatcher, DeliveryPolicy.ALWAYS, null);
     }
 
@@ -142,6 +151,36 @@ class AuditEngineTest {
                 () -> engine.intercept(invocation(null, new IllegalStateException("boom"))));
         assertEquals(1, events.size());
         assertEquals(AuditEvent.Status.FAILED, events.get(0).getStatus());
+    }
+
+    @Test
+    void dbLogTableConfigsArePassedToChangeSourceWithMethod() throws Throwable {
+        final Map<String, DbLogTableConfig>[] begun = new Map[1];
+        final MethodInfo[] begunMethod = new MethodInfo[1];
+        DbChangeSource source = new DbChangeSource() {
+            @Override public boolean supports(MethodInfo method) { return true; }
+            @Override public void begin(MethodInfo method, Set<String> tables) {
+                throw new AssertionError("map overload expected");
+            }
+            @Override public void begin(MethodInfo method, Map<String, DbLogTableConfig> tables) {
+                begun[0] = tables;
+                begunMethod[0] = method;
+            }
+            @Override public DbChanges drain(MethodInfo method) { return new DbChanges(); }
+        };
+        Map<Long, AuditItem> items = new HashMap<Long, AuditItem>();
+        items.put(10L, item(10, "A", 10, null));
+        AuditEngine engine = engine(Collections.singletonList(rule(1, "RA", 10, 1, null,
+                "{\"dbLog\":{\"t_user\":{\"primaryKey\":\"uid\",\"maxRows\":2}}}")), items,
+                new AuditDispatcher() {
+                    @Override public void dispatch(AuditEvent event) { }
+                }, source);
+
+        engine.intercept(invocation("ok", null));
+
+        assertEquals("uid", begun[0].get("t_user").getPrimaryKey());
+        assertEquals(2, begun[0].get("t_user").getMaxRows());
+        assertEquals("updateName", begunMethod[0].getMethodName());
     }
 
     @Test

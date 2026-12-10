@@ -2,6 +2,7 @@ package io.github.chad2li.audit.core.engine;
 
 import io.github.chad2li.audit.core.spel.SpelSandbox;
 import io.github.chad2li.audit.core.spi.DbChanges;
+import io.github.chad2li.audit.core.spi.DbLogTableConfig;
 import org.junit.jupiter.api.Test;
 
 import java.util.Collections;
@@ -99,6 +100,17 @@ class CollectEngineTest {
         assertEquals(Boolean.TRUE, table.get("truncated"));
         assertEquals(3, table.get("rowCount"));
         assertTrue(!table.containsKey("rows"));
+    }
+
+    @Test
+    void parsesDbLogTableConfigsWithDefaultsAndOverrides() {
+        Map<String, DbLogTableConfig> configs = engine.dbLogTableConfigs(
+                "{\"dbLog\":{\"t_user\":{\"primaryKey\":\"uid\",\"maxRows\":2},\"t_log\":{}}}");
+
+        assertEquals("uid", configs.get("t_user").getPrimaryKey());
+        assertEquals(2, configs.get("t_user").getMaxRows());
+        assertEquals("id", configs.get("t_log").getPrimaryKey());
+        assertEquals(DbLogTableConfig.DEFAULT_MAX_ROWS, configs.get("t_log").getMaxRows());
     }
 
     @Test

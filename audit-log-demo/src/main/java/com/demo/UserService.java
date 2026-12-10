@@ -45,6 +45,19 @@ public class UserService {
         userMapper.delete(id);
     }
 
+    @AuditLog(
+            itemCode = "user.reencrypt",
+            module = "user",
+            title = "'重加密手机号'",
+            content = "'用户：' + #args[0]",
+            collect = "{\"dbLog\":{\"t_user\":{"
+                    + "\"includeColumns\":[\"id\",\"phone_cipher\",\"phone_iv\"],"
+                    + "\"ignoreColumns\":[\"phone_iv\"],\"maxRows\":100}}}")
+    public void reencryptPhone(Long id, String phone) {
+        String iv = DemoPhoneCodec.newIv();
+        userMapper.updatePhoneCipher(id, DemoPhoneCodec.encrypt(phone, iv), iv);
+    }
+
     public java.util.Map<String, Object> find(Long id) {
         return userMapper.findById(id);
     }

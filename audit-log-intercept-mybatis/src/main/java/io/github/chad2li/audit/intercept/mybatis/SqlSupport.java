@@ -86,10 +86,11 @@ final class SqlSupport {
         return rows;
     }
 
-    static Map<String, Object> queryById(Connection connection, String table, Object id) {
+    static Map<String, Object> queryById(Connection connection, String table, String primaryKey, Object id) {
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
         try {
-            PreparedStatement ps = connection.prepareStatement("SELECT * FROM " + table + " WHERE id = ?");
+            PreparedStatement ps = connection.prepareStatement(
+                    "SELECT * FROM " + table + " WHERE " + identifier(primaryKey) + " = ?");
             try {
                 ps.setObject(1, id);
                 ResultSet rs = ps.executeQuery();
@@ -145,6 +146,16 @@ final class SqlSupport {
         } catch (Exception e) {
             throw new IllegalStateException("query updated row failed: " + table, e);
         }
+    }
+
+    /**
+     * 只允许简单标识符，避免配置里的 primaryKey 被拼进 SQL。
+     */
+    static String identifier(String name) {
+        if (name != null && name.matches("[A-Za-z_][A-Za-z0-9_]*")) {
+            return name;
+        }
+        return "id";
     }
 
     static void bindWhere(PreparedStatement ps, BoundSql boundSql, Object parameter, String where) throws Exception {
