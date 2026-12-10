@@ -7,17 +7,21 @@ import java.util.Map;
 
 public class DbChanges {
     private final Map<String, List<RowDiff>> tables = new LinkedHashMap<String, List<RowDiff>>();
+    private final Map<String, Integer> truncated = new LinkedHashMap<String, Integer>();
     private final Map<String, String> skipped = new LinkedHashMap<String, String>();
 
     public Map<String, List<RowDiff>> getTables() { return tables; }
+    public Map<String, Integer> getTruncated() { return truncated; }
     public Map<String, String> getSkipped() { return skipped; }
-    public boolean isEmpty() { return tables.isEmpty() && skipped.isEmpty(); }
+    public boolean isEmpty() { return tables.isEmpty() && truncated.isEmpty() && skipped.isEmpty(); }
 
     public void addRow(String table, RowDiff row) {
         List<RowDiff> rows = tables.get(table);
         if (rows == null) { rows = new ArrayList<RowDiff>(); tables.put(table, rows); }
         rows.add(row);
     }
+    /** 该表命中行数超过 maxRows，不保留部分 diff，只记录总行数。 */
+    public void markTruncated(String table, int rowCount) { truncated.put(table, Integer.valueOf(rowCount)); }
     public void skip(String table, String reason) { skipped.put(table, reason); }
 
     public static class RowDiff {

@@ -63,17 +63,29 @@ public class MybatisDbChangeInterceptor implements Interceptor {
         SqlCommandType type = ms.getSqlCommandType();
         DbLogTableConfig tableConfig = DbChangeScope.options(parsed.table);
         List<Map<String, Object>> originals = new ArrayList<Map<String, Object>>();
+        boolean truncated = false;
+        int truncatedRowCount = 0;
         if (type == SqlCommandType.UPDATE || type == SqlCommandType.DELETE) {
             try {
                 Executor executor = (Executor) invocation.getTarget();
                 Connection connection = executor.getTransaction().getConnection();
                 originals = SqlSupport.query(connection, parsed.table, parsed.where, boundSql, parameter,
                         tableConfig.getMaxRows());
+                if (originals.size() > tableConfig.getMaxRows()) {
+                    truncated = true;
+                    try {
+                        truncatedRowCount = SqlSupport.count(connection, parsed.table, parsed.where,
+                                boundSql, parameter);
+                    } catch (Exception e) {
+                        truncatedRowCount = originals.size();
+                    }
+                    originals = new ArrayList<Map<String, Object>>();
+                }
             } catch (Exception e) {
                 DbChangeScope.skip(parsed.table, e.getMessage());
                 return invocation.proceed();
             }
-            if (originals.isEmpty()) {
+            if (originals.isEmpty() && !truncated) {
                 return invocation.proceed();
             }
         }
@@ -82,7 +94,9 @@ public class MybatisDbChangeInterceptor implements Interceptor {
         try {
             Executor executor = (Executor) invocation.getTarget();
             Connection connection = executor.getTransaction().getConnection();
-            if (type == SqlCommandType.INSERT) {
+            if (truncated) {
+                DbChangeScope.truncated(parsed.table, truncatedRowCount);
+            } else if (type == SqlCommandType.INSERT) {
                 recordInsert(parsed, parameter, boundSql);
             } else if (type == SqlCommandType.DELETE) {
                 for (Map<String, Object> original : originals) {

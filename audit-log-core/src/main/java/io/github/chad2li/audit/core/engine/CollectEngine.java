@@ -11,8 +11,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public class CollectEngine {
     private static final String COLLECTOR_PREFIX = "#collector.";
@@ -182,17 +184,27 @@ public class CollectEngine {
             return dbLog;
         }
         Map<?, ?> tablesConfig = config instanceof Map ? (Map<?, ?>) config : Collections.emptyMap();
-        for (Map.Entry<String, List<DbChanges.RowDiff>> entry : changes.getTables().entrySet()) {
-            Map<?, ?> tableConfig = tablesConfig.get(entry.getKey()) instanceof Map
-                    ? (Map<?, ?>) tablesConfig.get(entry.getKey()) : Collections.emptyMap();
+        Set<String> tableNames = new LinkedHashSet<String>(changes.getTables().keySet());
+        tableNames.addAll(changes.getTruncated().keySet());
+        for (String tableName : tableNames) {
+            List<DbChanges.RowDiff> tableRows = changes.getTables().get(tableName);
+            if (tableRows == null) {
+                tableRows = Collections.emptyList();
+            }
+            Map<?, ?> tableConfig = tablesConfig.get(tableName) instanceof Map
+                    ? (Map<?, ?>) tablesConfig.get(tableName) : Collections.emptyMap();
             int maxRows = intValue(tableConfig.get("maxRows"), 100);
             List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
             Map<String, Object> table = new LinkedHashMap<String, Object>();
-            if (entry.getValue().size() > maxRows) {
+            Integer truncatedCount = changes.getTruncated().get(tableName);
+            if (truncatedCount != null) {
                 table.put("truncated", true);
-                table.put("rowCount", entry.getValue().size());
+                table.put("rowCount", truncatedCount);
+            } else if (tableRows.size() > maxRows) {
+                table.put("truncated", true);
+                table.put("rowCount", tableRows.size());
             } else {
-                for (DbChanges.RowDiff diff : entry.getValue()) {
+                for (DbChanges.RowDiff diff : tableRows) {
                     Map<String, Object> row = new LinkedHashMap<String, Object>();
                     row.put("original", filterColumns(diff.getOriginal(), tableConfig));
                     row.put("update", filterColumns(diff.getUpdate(), tableConfig));
@@ -200,7 +212,7 @@ public class CollectEngine {
                 }
                 table.put("rows", rows);
             }
-            dbLog.put(entry.getKey(), table);
+            dbLog.put(tableName, table);
         }
         if (!changes.getSkipped().isEmpty()) {
             dbLog.put("_skipped", changes.getSkipped());

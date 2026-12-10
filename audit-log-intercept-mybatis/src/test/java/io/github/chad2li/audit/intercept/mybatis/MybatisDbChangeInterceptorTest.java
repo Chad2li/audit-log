@@ -466,7 +466,7 @@ class MybatisDbChangeInterceptorTest {
     }
 
     @Test
-    void maxRowsFromTableConfigLimitsOriginalLookup() {
+    void maxRowsFromTableConfigMarksTableTruncated() {
         seed(1L, "alice", 20);
         seed(2L, "alice", 30);
         Map<String, DbLogTableConfig> configs = new LinkedHashMap<String, DbLogTableConfig>();
@@ -476,9 +476,26 @@ class MybatisDbChangeInterceptorTest {
         assertEquals(2, mapper.updateAgeByName("alice", 40));
         session.commit();
 
-        List<DbChanges.RowDiff> rows = DbChangeScope.drain().getTables().get("t_user");
-        assertEquals(1, rows.size());
-        assertEquals(40, ((Number) rows.get(0).getUpdate().get("age")).intValue());
+        DbChanges changes = DbChangeScope.drain();
+        assertEquals(Integer.valueOf(2), changes.getTruncated().get("t_user"));
+        assertTrue(changes.getTables().get("t_user") == null
+                || changes.getTables().get("t_user").isEmpty());
+    }
+
+    @Test
+    void rowsAtMaxRowsBoundaryAreStillRecorded() {
+        seed(1L, "alice", 20);
+        seed(2L, "alice", 30);
+        Map<String, DbLogTableConfig> configs = new LinkedHashMap<String, DbLogTableConfig>();
+        configs.put("t_user", new DbLogTableConfig("id", 2));
+        DbChangeScope.begin(configs);
+
+        assertEquals(2, mapper.updateAgeByName("alice", 40));
+        session.commit();
+
+        DbChanges changes = DbChangeScope.drain();
+        assertTrue(changes.getTruncated().isEmpty());
+        assertEquals(2, changes.getTables().get("t_user").size());
     }
 
     private void seedPhone(long id, String name, int age, String cipher, String iv) {
