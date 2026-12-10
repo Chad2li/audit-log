@@ -137,11 +137,11 @@ bash test-script/test-mysql.sh
 
 - 原值回查通过“WHERE 中 `?` 的数量取参数映射末尾 N 个”绑定；`UPDATE/DELETE ... WHERE ... LIMIT ?` 这类 WHERE 后仍有占位符的语句会错位，此时记 `skipped`，不影响业务。
 - UPDATE 回查主键默认 `id`，可用 `dbLog.<table>.primaryKey` 覆盖；主键值缺失时用 original 去掉 SET 列后的整行定位，仍无法定位则记 `skipped`。
-- 单次调用每表最多回查 `dbLog.<table>.maxRows` 行（默认 100），超出部分不记录；`content_json` 侧超限会退化为 `truncated`。
+- 单次调用每表最多回查 `dbLog.<table>.maxRows` 行（默认 100），超出部分不记录；整体 `content_json` 的 64 KB 裁剪尚未实现（见“已知限制”）。
 - 列级比较器按列独立调用；同一逻辑值涉及的伴随列都需要在 `bindings()` 中声明，否则伴随列仍会按默认相等比较。
 - MyBatis `ExecutorType.BATCH` 下语句延迟执行，拿不到更新后的行；该表会记 `skipped`（原因 `batch executor ...`），不会产出错误 diff。需要 dbLog 时请使用 SIMPLE/REUSE 执行器。
 - 注解规则按方法签名精确匹配；仅当重载方法都带参数时能区分，零参重载与带参重载共存时零参规则仍可能匹配到带参重载，按 priority 选一条。
-- `content_json` 的 64 KB 裁剪尚未实现。
+- `content_json` 的 64 KB 裁剪尚未实现；落库列使用 `MEDIUMTEXT`（16 MB），大 dbLog 不会因 `TEXT` 的 64 KB 上限写失败。
 - `ROLLED_BACK` 依赖异步投递（默认 `async: true`）。`async: false` 时存储写在业务事务的 `afterCompletion` 中，回滚事务会连同日志一起回滚。
 - 未接入 Micrometer，`AuditMetrics` 默认不装配实现。
 - 未提供查询接口、管理页面与定时清理调度；清理需宿主自行调用 `AuditCleaner.cleanExpired()`。

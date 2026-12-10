@@ -52,6 +52,22 @@ class JdbcAuditStoreTest {
     }
 
     @Test
+    void storesContentJsonLargerThanTextColumnLimit() {
+        AuditEvent event = event("e1");
+        StringBuilder big = new StringBuilder(100000);
+        for (int i = 0; i < 100000; i++) {
+            big.append('x');
+        }
+        event.getContentJson().put("big", big.toString());
+
+        new JdbcAuditStore(jdbc).write(Collections.singletonList(event));
+
+        String json = jdbc.queryForObject(
+                "SELECT content_json FROM audit_log_extra WHERE event_id = 'e1'", String.class);
+        assertTrue(json.length() > 65535);
+    }
+
+    @Test
     void duplicateEventIsIdempotent() {
         JdbcAuditStore store = new JdbcAuditStore(jdbc);
         store.write(Collections.singletonList(event("e1")));
