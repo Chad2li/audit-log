@@ -65,13 +65,14 @@ final class SqlSupport {
                                            BoundSql boundSql, Object parameter, int maxRows) {
         String sql = "SELECT * FROM " + table + (where == null || where.trim().isEmpty() ? "" : " WHERE " + where);
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+        int fetch = maxRows == Integer.MAX_VALUE ? Integer.MAX_VALUE : maxRows + 1;
         try {
             PreparedStatement ps = connection.prepareStatement(sql);
             try {
                 bindWhere(ps, boundSql, parameter, where);
                 ResultSet rs = ps.executeQuery();
                 try {
-                    while (rs.next() && rows.size() < maxRows) {
+                    while (rs.next() && rows.size() < fetch) {
                         rows.add(row(rs));
                     }
                 } finally {
@@ -84,6 +85,28 @@ final class SqlSupport {
             throw new IllegalStateException("query original row failed: " + sql, e);
         }
         return rows;
+    }
+
+    static int count(Connection connection, String table, String where,
+                     BoundSql boundSql, Object parameter) {
+        String sql = "SELECT COUNT(*) FROM " + table
+                + (where == null || where.trim().isEmpty() ? "" : " WHERE " + where);
+        try {
+            PreparedStatement ps = connection.prepareStatement(sql);
+            try {
+                bindWhere(ps, boundSql, parameter, where);
+                ResultSet rs = ps.executeQuery();
+                try {
+                    return rs.next() ? rs.getInt(1) : 0;
+                } finally {
+                    rs.close();
+                }
+            } finally {
+                ps.close();
+            }
+        } catch (Exception e) {
+            throw new IllegalStateException("count original rows failed: " + sql, e);
+        }
     }
 
     static Map<String, Object> queryById(Connection connection, String table, String primaryKey, Object id) {

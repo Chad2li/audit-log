@@ -103,6 +103,22 @@ class CollectEngineTest {
     }
 
     @Test
+    void dbLogRendersExplicitTruncationMarker() {
+        DbChanges changes = new DbChanges();
+        changes.markTruncated("t_user", 5);
+        CollectContext context = new CollectContext();
+        context.setDbChanges(changes);
+
+        Map<String, Object> result = engine.collect(
+                "{\"dbLog\":{\"t_user\":{\"maxRows\":2}}}", context);
+
+        Map<?, ?> table = (Map<?, ?>) ((Map<?, ?>) result.get("dbLog")).get("t_user");
+        assertEquals(Boolean.TRUE, table.get("truncated"));
+        assertEquals(5, table.get("rowCount"));
+        assertTrue(!table.containsKey("rows"));
+    }
+
+    @Test
     void parsesDbLogTableConfigsWithDefaultsAndOverrides() {
         Map<String, DbLogTableConfig> configs = engine.dbLogTableConfigs(
                 "{\"dbLog\":{\"t_user\":{\"primaryKey\":\"uid\",\"maxRows\":2},\"t_log\":{}}}");

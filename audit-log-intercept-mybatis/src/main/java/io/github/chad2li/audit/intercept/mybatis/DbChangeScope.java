@@ -73,6 +73,13 @@ public final class DbChangeScope {
         }
     }
 
+    public static void truncated(String table, int rowCount) {
+        Scope scope = SCOPES.get().peek();
+        if (scope != null) {
+            scope.changes.markTruncated(table, rowCount);
+        }
+    }
+
     public static void skip(String table, String reason) {
         Scope scope = SCOPES.get().peek();
         if (scope != null) {
