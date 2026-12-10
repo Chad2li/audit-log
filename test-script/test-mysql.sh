@@ -30,6 +30,8 @@ MYSQL_PWD="$PASS" mysql -h"$HOST" -P"$PORT" -u"$USER" \
   || exit 1
 
 URL="jdbc:mysql://${HOST}:${PORT}/${DB}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&characterEncoding=utf8"
+REPORT="audit-log-demo/target/surefire-reports/TEST-com.demo.FullScenarioTest.xml"
+rm -f "$REPORT"
 
 mvn -o -q -pl audit-log-demo -am test \
   -Dtest=FullScenarioTest \
@@ -44,7 +46,6 @@ if [ "$status" -ne 0 ]; then
   exit "$status"
 fi
 
-REPORT="audit-log-demo/target/surefire-reports/TEST-com.demo.FullScenarioTest.xml"
 if [ ! -f "$REPORT" ] || ! grep -Eq 'tests="[1-9][0-9]*"' "$REPORT"; then
   echo "ERROR: FullScenarioTest did not run; refusing a 0-test success" >&2
   exit 1
