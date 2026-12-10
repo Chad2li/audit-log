@@ -1,0 +1,64 @@
+package io.github.chad2li.audit.config.annotation;
+
+import io.github.chad2li.audit.core.model.AuditItem;
+import io.github.chad2li.audit.core.model.AuditRule;
+import io.github.chad2li.audit.core.spi.AuditSnapshot;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+
+class AnnotationAuditConfigSourceTest {
+    static class UserService {
+        @AuditLog(itemCode = "USER_UPDATE", module = "用户中心", title = "#collect.name + '更新'",
+                content = "#collect.name", collect = "{\"name\":\"#args[0]\"}",
+                conditionBefore = "#args[0] != null", itemPriority = 5, priority = 10)
+        public void update(String name) { }
+
+        public void noAudit() { }
+    }
+
+    static class OverloadedService {
+        @AuditLog(itemCode = "BY_ID")
+        public void update(Long id) { }
+
+        @AuditLog(itemCode = "BY_NAME")
+        public void update(String name) { }
+    }
+
+    @Test
+    void buildsItemAndRuleFromAnnotation() {
+        AuditSnapshot snapshot = new AnnotationAuditConfigSource(new UserService()).load();
+        assertEquals(1, snapshot.defaultRules().size());
+        assertEquals(1, snapshot.items().size());
+
+        AuditRule rule = snapshot.defaultRules().get(0);
+        assertEquals("USER_UPDATE", snapshot.items().get(rule.getItemId()).getItemCode());
+        assertEquals(Integer.valueOf(10), Integer.valueOf(rule.getPriority()));
+        assertEquals("#args[0] != null", rule.getConditionSpelBefore());
+
+        AuditItem item = snapshot.items().values().iterator().next();
+        assertEquals(Integer.valueOf(5), Integer.valueOf(item.getPriority()));
+        assertEquals("用户中心", item.getModule());
+        assertNotNull(item.getTitleSpel());
+    }
+
+    @Test
+    void overloadedMethodsKeepSeparateRules() throws Exception {
+        OverloadedService bean = new OverloadedService();
+        AuditSnapshot snapshot = new AnnotationAuditConfigSource(bean).load();
+        assertEquals(2, snapshot.defaultRules().size());
+
+        io.github.chad2li.audit.core.match.RuleMatcher matcher =
+                new io.github.chad2li.audit.core.match.RuleMatcher();
+        io.github.chad2li.audit.core.model.MethodInfo byId = io.github.chad2li.audit.core.model.MethodInfo.of(
+                OverloadedService.class, OverloadedService.class.getMethod("update", Long.class));
+        io.github.chad2li.audit.core.model.MethodInfo byName = io.github.chad2li.audit.core.model.MethodInfo.of(
+                OverloadedService.class, OverloadedService.class.getMethod("update", String.class));
+
+        assertEquals(1, matcher.candidates(snapshot, "", byId).size());
+        assertEquals("BY_ID", matcher.candidates(snapshot, "", byId).get(0).item().getItemCode());
+        assertEquals(1, matcher.candidates(snapshot, "", byName).size());
+        assertEquals("BY_NAME", matcher.candidates(snapshot, "", byName).get(0).item().getItemCode());
+    }
+}

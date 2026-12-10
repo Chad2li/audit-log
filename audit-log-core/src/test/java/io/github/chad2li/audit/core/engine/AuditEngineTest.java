@@ -1,0 +1,160 @@
+package io.github.chad2li.audit.core.engine;
+
+import io.github.chad2li.audit.core.dispatch.AuditDispatcher;
+import io.github.chad2li.audit.core.dispatch.DeliveryPolicy;
+import io.github.chad2li.audit.core.match.RuleMatcher;
+import io.github.chad2li.audit.core.model.AuditEvent;
+import io.github.chad2li.audit.core.model.AuditItem;
+import io.github.chad2li.audit.core.model.AuditRule;
+import io.github.chad2li.audit.core.model.AuditSubject;
+import io.github.chad2li.audit.core.model.MethodInfo;
+import io.github.chad2li.audit.core.snapshot.SnapshotManager;
+import io.github.chad2li.audit.core.spi.AuditConfigSource;
+import io.github.chad2li.audit.core.spi.AuditContextProvider;
+import io.github.chad2li.audit.core.spi.AuditInvocation;
+import io.github.chad2li.audit.core.spi.AuditSnapshot;
+import io.github.chad2li.audit.core.spel.SpelSandbox;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+class AuditEngineTest {
+    static class User {
+        private final String name;
+        User(String name) { this.name = name; }
+        public String getName() { return name; }
+    }
+
+    private AuditItem item(long id, String code, int priority, String title) {
+        AuditItem item = new AuditItem();
+        item.setId(id); item.setItemCode(code); item.setPriority(priority);
+        item.setModule("用户中心"); item.setTitleSpel(title);
+        return item;
+    }
+    private AuditRule rule(long id, String code, long itemId, int priority, String before, String collect) {
+        AuditRule rule = new AuditRule();
+        rule.setId(id); rule.setRuleCode(code); rule.setItemId(itemId); rule.setPriority(priority);
+        rule.setClassPattern("com.demo.UserService"); rule.setMethodPattern("update*");
+        rule.setConditionSpelBefore(before); rule.setCollectJson(collect);
+        return rule;
+    }
+
+    private AuditEngine engine(List<AuditRule> rules, Map<Long, AuditItem> items, List<AuditEvent> events) {
+        return engine(rules, items, new AuditDispatcher() {
+            @Override public void dispatch(AuditEvent event) { events.add(event); }
+        });
+    }
+
+    private AuditEngine engine(List<AuditRule> rules, Map<Long, AuditItem> items, AuditDispatcher dispatcher) {
+        final AuditSnapshot snapshot = new io.github.chad2li.audit.core.snapshot.DefaultAuditSnapshot(
+                1, rules, Collections.<String, List<AuditRule>>emptyMap(), items);
+        AuditConfigSource source = new AuditConfigSource() {
+            @Override public String name() { return "test"; }
+            @Override public AuditSnapshot load() { return snapshot; }
+        };
+        SnapshotManager manager = new SnapshotManager(Collections.singletonList(source));
+        SpelSandbox sandbox = new SpelSandbox();
+        CollectEngine collect = new CollectEngine(sandbox, Collections.emptyList());
+        RenderEngine render = new RenderEngine(sandbox);
+        AuditContextProvider provider = new AuditContextProvider() {
+            @Override public AuditSubject current() {
+                AuditSubject s = new AuditSubject();
+                s.setTenantId("");
+                s.setOperatorName("李四");
+                return s;
+            }
+        };
+        return new AuditEngine(manager, new RuleMatcher(), sandbox, collect, render, provider, null,
+                dispatcher, DeliveryPolicy.ALWAYS, null);
+    }
+
+    private MethodInfo method() {
+        MethodInfo m = new MethodInfo();
+        m.setClassName("com.demo.UserService");
+        m.setMethodName("updateName");
+        m.setReturnTypeName("void");
+        return m;
+    }
+
+    private AuditInvocation invocation(Object result, Throwable error) {
+        return new AuditInvocation() {
+            @Override public MethodInfo method() { return AuditEngineTest.this.method(); }
+            @Override public Object[] args() { return new Object[]{new User("张三")}; }
+            @Override public Object proceed() throws Throwable {
+                if (error != null) { throw error; }
+                return result;
+            }
+        };
+    }
+
+    @Test
+    void producesSingleEventForHighestPriorityItem() throws Throwable {
+        Map<Long, AuditItem> items = new HashMap<Long, AuditItem>();
+        items.put(10L, item(10, "A", 100, null));
+        items.put(20L, item(20, "B", 10, "#collect.user.name + '登录'"));
+        List<AuditEvent> events = new ArrayList<AuditEvent>();
+        AuditEngine engine = engine(Arrays.asList(
+                rule(1, "RA", 10, 1, null, "{}"),
+                rule(2, "RB", 20, 50, null, "{\"user.name\":\"#args[0].name\"}")
+        ), items, events);
+
+        engine.intercept(invocation("ok", null));
+
+        assertEquals(1, events.size());
+        assertEquals("B", events.get(0).getItemCode());
+        assertEquals("张三登录", events.get(0).getTitle());
+        assertEquals("用户中心", events.get(0).getModule());
+    }
+
+    @Test
+    void beforeFalseFallsThroughToNextItem() throws Throwable {
+        Map<Long, AuditItem> items = new HashMap<Long, AuditItem>();
+        items.put(10L, item(10, "A", 10, null));
+        items.put(20L, item(20, "B", 20, null));
+        List<AuditEvent> events = new ArrayList<AuditEvent>();
+        AuditEngine engine = engine(Arrays.asList(
+                rule(1, "RA", 10, 1, "false", "{}"),
+                rule(2, "RB", 20, 1, null, "{}")
+        ), items, events);
+
+        engine.intercept(invocation("ok", null));
+
+        assertEquals(1, events.size());
+        assertEquals("B", events.get(0).getItemCode());
+    }
+
+    @Test
+    void businessExceptionStillProducesFailedEventAndIsRethrown() {
+        Map<Long, AuditItem> items = new HashMap<Long, AuditItem>();
+        items.put(10L, item(10, "A", 10, null));
+        List<AuditEvent> events = new ArrayList<AuditEvent>();
+        AuditEngine engine = engine(Collections.singletonList(rule(1, "RA", 10, 1, null, "{}")), items, events);
+
+        assertThrows(IllegalStateException.class,
+                () -> engine.intercept(invocation(null, new IllegalStateException("boom"))));
+        assertEquals(1, events.size());
+        assertEquals(AuditEvent.Status.FAILED, events.get(0).getStatus());
+    }
+
+    @Test
+    void dispatcherFailureDoesNotChangeBusinessResult() throws Throwable {
+        Map<Long, AuditItem> items = new HashMap<Long, AuditItem>();
+        items.put(10L, item(10, "A", 10, null));
+        AuditEngine engine = engine(Collections.singletonList(rule(1, "RA", 10, 1, null, "{}")), items,
+                new AuditDispatcher() {
+                    @Override public void dispatch(AuditEvent event) {
+                        throw new IllegalStateException("storage down");
+                    }
+                });
+
+        assertEquals("ok", engine.intercept(invocation("ok", null)));
+    }
+}

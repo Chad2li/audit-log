@@ -1,0 +1,87 @@
+DROP TABLE IF EXISTS t_user;
+DROP TABLE IF EXISTS audit_log;
+DROP TABLE IF EXISTS audit_log_extra;
+DROP TABLE IF EXISTS audit_item;
+DROP TABLE IF EXISTS audit_rule;
+
+CREATE TABLE t_user (
+    id    BIGINT       NOT NULL PRIMARY KEY,
+    name  VARCHAR(64)  NOT NULL,
+    phone VARCHAR(32)
+);
+
+CREATE TABLE audit_log (
+    id             BIGINT       NOT NULL AUTO_INCREMENT,
+    event_id       VARCHAR(64)  NOT NULL,
+    tenant_id      VARCHAR(64)  NOT NULL DEFAULT '',
+    item_id        BIGINT       NOT NULL,
+    rule_id        BIGINT       NOT NULL,
+    item_code      VARCHAR(64)  NOT NULL,
+    rule_code      VARCHAR(128) NOT NULL,
+    module         VARCHAR(64)  NOT NULL,
+    status         VARCHAR(16)  NOT NULL,
+    error_type     VARCHAR(128),
+    error_msg      VARCHAR(1024),
+    operator_id    VARCHAR(64),
+    operator_name  VARCHAR(128),
+    trace_id       VARCHAR(64),
+    request_id     VARCHAR(64),
+    ip             VARCHAR(64),
+    target_key     VARCHAR(256),
+    cost_ms        INT,
+    rule_revision  BIGINT,
+    item_revision  BIGINT,
+    created_at     TIMESTAMP(3) NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE (event_id)
+);
+
+CREATE TABLE audit_log_extra (
+    event_id               VARCHAR(64)  NOT NULL PRIMARY KEY,
+    title                  VARCHAR(512),
+    content                VARCHAR(4096),
+    content_json           CLOB,
+    content_schema_version INT          NOT NULL DEFAULT 1,
+    created_at             TIMESTAMP(3) NOT NULL
+);
+
+CREATE TABLE audit_item (
+    id           BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    tenant_id    VARCHAR(64)  NOT NULL DEFAULT '',
+    priority     INT          NOT NULL DEFAULT 100,
+    item_code    VARCHAR(64)  NOT NULL,
+    module       VARCHAR(64)  NOT NULL,
+    title_spel   VARCHAR(1024),
+    content_spel VARCHAR(4096),
+    remark       VARCHAR(512),
+    enabled      TINYINT      NOT NULL DEFAULT 1,
+    revision     BIGINT       NOT NULL DEFAULT 0,
+    deleted      TINYINT      NOT NULL DEFAULT 0,
+    created_at   TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    updated_at   TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (tenant_id, item_code)
+);
+
+CREATE TABLE audit_rule (
+    id                    BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    tenant_id             VARCHAR(64)  NOT NULL DEFAULT '',
+    rule_code             VARCHAR(128) NOT NULL,
+    item_id               BIGINT       NOT NULL,
+    priority              INT          NOT NULL DEFAULT 100,
+    target_type           VARCHAR(16)  NOT NULL DEFAULT 'METHOD',
+    class_pattern         VARCHAR(256),
+    method_pattern        VARCHAR(128),
+    annotation_pattern    VARCHAR(256),
+    args_type_patterns    VARCHAR(1024),
+    return_type_pattern   VARCHAR(256),
+    exclude_pattern       VARCHAR(512),
+    condition_spel_before VARCHAR(2048),
+    condition_spel_after  VARCHAR(2048),
+    collect_json          CLOB         NOT NULL,
+    enabled               TINYINT      NOT NULL DEFAULT 1,
+    revision              BIGINT       NOT NULL DEFAULT 0,
+    deleted               TINYINT      NOT NULL DEFAULT 0,
+    created_at            TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    updated_at            TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (tenant_id, rule_code)
+);
