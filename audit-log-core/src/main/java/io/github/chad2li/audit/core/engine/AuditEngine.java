@@ -201,12 +201,12 @@ public class AuditEngine implements AuditInterceptor {
             renderContext.setMethod(invocation.method());
 
             AuditEvent event = new AuditEvent();
-            event.setTenantId(trim(subject.getTenantId(), TENANT_ID_MAX));
+            event.setTenantId(nonNull(trim(subject.getTenantId(), TENANT_ID_MAX)));
             event.setItemId(target.item().getId());
             event.setRuleId(target.rule().getId());
-            event.setItemCode(trim(target.item().getItemCode(), CODE_MAX));
-            event.setRuleCode(trim(target.rule().getRuleCode(), RULE_CODE_MAX));
-            event.setModule(trim(target.item().getModule(), MODULE_MAX));
+            event.setItemCode(nonNull(trim(target.item().getItemCode(), CODE_MAX)));
+            event.setRuleCode(nonNull(trim(target.rule().getRuleCode(), RULE_CODE_MAX)));
+            event.setModule(nonNull(trim(target.item().getModule(), MODULE_MAX)));
             event.setTitle(trim(renderEngine.render(target.item().getTitleSpel(), renderContext), TITLE_MAX));
             event.setContent(trim(renderEngine.render(target.item().getContentSpel(), renderContext), CONTENT_MAX));
             event.setContentJson(content);
@@ -332,6 +332,10 @@ public class AuditEngine implements AuditInterceptor {
             return null;
         }
         return value.length() <= max ? value : value.substring(0, max);
+    }
+
+    private String nonNull(String value) {
+        return value == null ? "" : value;
     }
 
     private void count(String name) {
