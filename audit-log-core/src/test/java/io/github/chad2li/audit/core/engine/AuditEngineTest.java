@@ -255,6 +255,21 @@ class AuditEngineTest {
         assertEquals(64, event.getIp().length());
     }
 
+    @Test
+    void nullTenantBecomesEmptyStringForNotNullColumn() throws Throwable {
+        Map<Long, AuditItem> items = new HashMap<Long, AuditItem>();
+        items.put(10L, item(10, "A", 10, null));
+        List<AuditEvent> events = new ArrayList<AuditEvent>();
+        AuditEngine engine = engine(Collections.singletonList(rule(1, "RA", 10, 1, null, "{}")), items,
+                new AuditDispatcher() {
+                    @Override public void dispatch(AuditEvent event) { events.add(event); }
+                }, null, new AuditSubject());
+
+        engine.intercept(invocation("ok", null));
+
+        assertEquals("", events.get(0).getTenantId());
+    }
+
     private String repeat(char c, int count) {
         StringBuilder value = new StringBuilder(count);
         for (int i = 0; i < count; i++) {
