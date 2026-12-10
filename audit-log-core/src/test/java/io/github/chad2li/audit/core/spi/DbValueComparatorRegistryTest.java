@@ -102,4 +102,11 @@ class DbValueComparatorRegistryTest {
         assertTrue(DbValueComparators.defaultEquals("1", "1"));
         assertTrue(!DbValueComparators.defaultEquals("1", "2"));
     }
+
+    @Test
+    void defaultEqualsComparesBinaryValuesByContent() {
+        assertTrue(DbValueComparators.defaultEquals(new byte[]{1, 2}, new byte[]{1, 2}));
+        assertTrue(!DbValueComparators.defaultEquals(new byte[]{1, 2}, new byte[]{1, 3}));
+        assertTrue(!DbValueComparators.defaultEquals(new byte[]{1}, null));
+    }
 }
