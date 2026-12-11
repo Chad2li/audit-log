@@ -171,7 +171,7 @@ bash test-script/run-all.sh
 
 ```bash
 bash test-script/test-mysql.sh
-# 默认 127.0.0.1:13306 root/<password>，可用 AUDIT_MYSQL_* 覆盖
+# 默认 127.0.0.1:13306 root，密码由 AUDIT_MYSQL_PASSWORD 提供，可用 AUDIT_MYSQL_* 覆盖
 # 只操作 audit_log_it_ 前缀的专用库，连接失败时输出 SKIP
 ```
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # 真实 MySQL 集成测试。默认连接 127.0.0.1:13306，可用环境变量覆盖。
+# 密码必须通过 AUDIT_MYSQL_PASSWORD 提供；不提供或无法连接时输出 SKIP。
 # 只允许操作 audit_log_it_ 前缀的专用测试库。
 set -uo pipefail
 cd "$(dirname "$0")/.."
