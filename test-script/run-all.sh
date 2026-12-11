@@ -7,8 +7,13 @@ scripts=(
   test-config-annotation.sh
   test-config-db.sh
   test-storage-db.sh
+  test-storage-es.sh
+  test-storage-es7.sh
+  test-storage-es8.sh
+  test-autoconfigure.sh
   test-mybatis.sh
   test-integration.sh
+  test-es.sh
   test-mysql.sh
 )
 

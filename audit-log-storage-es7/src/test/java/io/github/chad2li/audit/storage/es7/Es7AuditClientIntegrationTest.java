@@ -1,0 +1,96 @@
+package io.github.chad2li.audit.storage.es7;
+
+import io.github.chad2li.audit.core.model.AuditEvent;
+import io.github.chad2li.audit.core.spi.CleanResult;
+import io.github.chad2li.audit.storage.es.EsAuditCleaner;
+import io.github.chad2li.audit.storage.es.EsAuditProperties;
+import io.github.chad2li.audit.storage.es.EsAuditStore;
+import org.apache.http.HttpHost;
+import org.elasticsearch.ElasticsearchException;
+import org.elasticsearch.action.admin.indices.delete.DeleteIndexRequest;
+import org.elasticsearch.action.admin.indices.refresh.RefreshRequest;
+import org.elasticsearch.action.get.GetRequest;
+import org.elasticsearch.action.get.GetResponse;
+import org.elasticsearch.client.RequestOptions;
+import org.elasticsearch.client.RestClient;
+import org.elasticsearch.client.RestHighLevelClient;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.util.Collections;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** 需要真实 ES 7：-Daudit.test.es.uri=http://127.0.0.1:9200。 */
+class Es7AuditClientIntegrationTest {
+    private static final String INDEX = "audit_log_it_es7";
+    private static final String EVENT_ID = "es7-it-1";
+
+    private static RestHighLevelClient client;
+    private static EsAuditStore store;
+    private static EsAuditProperties properties;
+
+    @BeforeAll
+    static void setUp() throws Exception {
+        String uri = System.getProperty("audit.test.es.uri");
+        Assumptions.assumeTrue(uri != null && !uri.trim().isEmpty(), "audit.test.es.uri not set");
+        client = new RestHighLevelClient(RestClient.builder(HttpHost.create(uri)));
+        try {
+            Assumptions.assumeTrue(client.ping(RequestOptions.DEFAULT), "elasticsearch not reachable at " + uri);
+        } catch (Exception e) {
+            Assumptions.assumeTrue(false, "elasticsearch not reachable at " + uri + ": " + e);
+        }
+        try {
+            client.indices().delete(new DeleteIndexRequest(INDEX), RequestOptions.DEFAULT);
+        } catch (ElasticsearchException ignored) {
+            // index does not exist yet
+        }
+        properties = new EsAuditProperties();
+        properties.setUris(Collections.singletonList(uri));
+        properties.setIndex(INDEX);
+        store = new EsAuditStore(new RestHighLevelEsAuditClient(client), properties);
+    }
+
+    @AfterAll
+    static void tearDown() throws IOException {
+        if (client != null) {
+            try {
+                client.indices().delete(new DeleteIndexRequest(INDEX), RequestOptions.DEFAULT);
+            } catch (Exception ignored) {
+                // ignore
+            }
+            client.close();
+        }
+    }
+
+    private static GetResponse get(String id) throws IOException {
+        return client.get(new GetRequest(INDEX, id), RequestOptions.DEFAULT);
+    }
+
+    @Test
+    void writesAndCleansExpired() throws IOException {
+        AuditEvent event = new AuditEvent();
+        event.setEventId(EVENT_ID);
+        event.setTitle("es7-it");
+        event.setCreatedAt(System.currentTimeMillis() - 200L * 86400000L);
+
+        store.write(Collections.singletonList(event));
+        client.indices().refresh(new RefreshRequest(INDEX), RequestOptions.DEFAULT);
+
+        GetResponse written = get(EVENT_ID);
+        assertTrue(written.isExists());
+        assertEquals(EVENT_ID, written.getSourceAsMap().get("eventId"));
+        assertEquals("es7-it", written.getSourceAsMap().get("title"));
+
+        EsAuditCleaner cleaner = new EsAuditCleaner(new RestHighLevelEsAuditClient(client), properties, 180);
+        CleanResult result = cleaner.cleanExpired();
+        assertTrue(result.getDeleted() >= 1, "deleted=" + result.getDeleted());
+
+        assertFalse(get(EVENT_ID).isExists());
+    }
+}
