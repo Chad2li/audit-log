@@ -1,0 +1,30 @@
+{
+  "mappings": {
+    "properties": {
+      "eventId": {"type": "keyword"},
+      "tenantId": {"type": "keyword"},
+      "itemId": {"type": "long"},
+      "ruleId": {"type": "long"},
+      "itemCode": {"type": "keyword"},
+      "ruleCode": {"type": "keyword"},
+      "module": {"type": "keyword"},
+      "title": {"type": "text"},
+      "content": {"type": "text"},
+      "contentJson": {"type": "object"},
+      "contentSchemaVersion": {"type": "integer"},
+      "status": {"type": "keyword"},
+      "errorType": {"type": "keyword"},
+      "errorMsg": {"type": "text"},
+      "operatorId": {"type": "keyword"},
+      "operatorName": {"type": "keyword"},
+      "traceId": {"type": "keyword"},
+      "requestId": {"type": "keyword"},
+      "ip": {"type": "keyword"},
+      "targetKey": {"type": "keyword"},
+      "costMs": {"type": "integer"},
+      "ruleRevision": {"type": "long"},
+      "itemRevision": {"type": "long"},
+      "createdAt": {"type": "date", "format": "epoch_millis"}
+    }
+  }
+}
