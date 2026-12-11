@@ -13,7 +13,8 @@ import org.apache.http.impl.client.BasicCredentialsProvider;
 import org.elasticsearch.client.RestClient;
 import org.elasticsearch.client.RestClientBuilder;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.AutoConfigureAfter;
+import org.springframework.boot.autoconfigure.AutoConfigureBefore;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -23,7 +24,8 @@ import org.springframework.context.annotation.Configuration;
 /** ES 8 客户端自动配置：提供可被业务覆盖的 {@link RestClient}、{@link ElasticsearchClient} 与 {@link EsAuditClient}。 */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "audit", name = "enabled", havingValue = "true", matchIfMissing = true)
-@AutoConfigureAfter(name = {
+@ConditionalOnClass({RestClient.class, ElasticsearchClient.class})
+@AutoConfigureBefore(name = {
         "org.springframework.boot.autoconfigure.elasticsearch.ElasticsearchClientAutoConfiguration",
         "org.springframework.boot.autoconfigure.elasticsearch.ElasticsearchRestClientAutoConfiguration",
         "org.springframework.boot.autoconfigure.data.elasticsearch.ElasticsearchDataAutoConfiguration"

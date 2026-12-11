@@ -86,6 +86,15 @@ class Es8AuditClientIntegrationTest {
         assertEquals(EVENT_ID, written.source().get("eventId"));
         assertEquals("es8-it", written.source().get("title"));
 
+        event.setTitle("es8-it-rewrite");
+        store.write(Collections.singletonList(event));
+        client.indices().refresh(r -> r.index(INDEX));
+        assertEquals("es8-it-rewrite",
+                client.get(g -> g.index(INDEX).id(EVENT_ID), Map.class).source().get("title"));
+        long count = client.count(c -> c.index(INDEX)
+                .query(q -> q.term(t -> t.field("eventId").value(EVENT_ID)))).count();
+        assertEquals(1L, count);
+
         EsAuditCleaner cleaner = new EsAuditCleaner(new ElasticsearchJavaEsAuditClient(client), properties, 180);
         CleanResult result = cleaner.cleanExpired();
         assertTrue(result.getDeleted() >= 1, "deleted=" + result.getDeleted());
