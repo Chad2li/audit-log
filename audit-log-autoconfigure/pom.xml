@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
-  <parent><groupId>io.github.chad2li</groupId><artifactId>audit-log-parent</artifactId><version>1.0.1</version></parent>
+  <parent><groupId>io.github.chad2li</groupId><artifactId>audit-log-parent</artifactId><version>1.1.0</version></parent>
   <artifactId>audit-log-autoconfigure</artifactId>
   <name>audit-log-autoconfigure</name>
   <description>Spring Boot auto-configuration for audit-log</description>
@@ -11,6 +11,7 @@
     <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-config-annotation</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-config-db</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-storage-db</artifactId><version>${project.version}</version></dependency>
+    <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-storage-es</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-intercept-mybatis</artifactId><version>${project.version}</version><optional>true</optional></dependency>
     <dependency><groupId>org.springframework</groupId><artifactId>spring-context</artifactId></dependency>
     <dependency><groupId>org.springframework</groupId><artifactId>spring-aop</artifactId></dependency>
@@ -18,6 +19,7 @@
     <dependency><groupId>org.springframework</groupId><artifactId>spring-jdbc</artifactId></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-autoconfigure</artifactId><scope>provided</scope></dependency>
     <dependency><groupId>org.slf4j</groupId><artifactId>slf4j-api</artifactId></dependency>
+    <dependency><groupId>com.h2database</groupId><artifactId>h2</artifactId><scope>test</scope></dependency>
     <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><scope>test</scope></dependency>
   </dependencies>
 </project>

@@ -3,7 +3,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>io.github.chad2li</groupId>
   <artifactId>audit-log-parent</artifactId>
-  <version>1.0.1</version>
+  <version>1.1.0</version>
   <packaging>pom</packaging>
   <name>audit-log-parent</name>
   <description>Audit log SDK for compliance and security auditing</description>
@@ -34,6 +34,9 @@
     <module>audit-log-config-annotation</module>
     <module>audit-log-config-db</module>
     <module>audit-log-storage-db</module>
+    <module>audit-log-storage-es</module>
+    <module>audit-log-storage-es7</module>
+    <module>audit-log-storage-es8</module>
     <module>audit-log-intercept-mybatis</module>
     <module>audit-log-autoconfigure</module>
     <module>audit-log-spring-boot-starter</module>
@@ -49,6 +52,8 @@
     <spring.boot3.version>3.2.1</spring.boot3.version>
     <mybatis.version>3.5.13</mybatis.version>
     <jsqlparser.version>4.6</jsqlparser.version>
+    <elasticsearch7.version>7.15.1</elasticsearch7.version>
+    <elasticsearch8.version>8.3.3</elasticsearch8.version>
     <jackson.version>2.13.5</jackson.version>
     <h2.version>2.1.214</h2.version>
     <junit.version>5.10.1</junit.version>
@@ -64,6 +69,8 @@
       <dependency><groupId>org.aspectj</groupId><artifactId>aspectjweaver</artifactId><version>${aspectj.version}</version></dependency>
       <dependency><groupId>org.mybatis</groupId><artifactId>mybatis</artifactId><version>${mybatis.version}</version></dependency>
       <dependency><groupId>com.github.jsqlparser</groupId><artifactId>jsqlparser</artifactId><version>${jsqlparser.version}</version></dependency>
+      <dependency><groupId>org.elasticsearch.client</groupId><artifactId>elasticsearch-rest-high-level-client</artifactId><version>${elasticsearch7.version}</version></dependency>
+      <dependency><groupId>co.elastic.clients</groupId><artifactId>elasticsearch-java</artifactId><version>${elasticsearch8.version}</version></dependency>
       <dependency><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-databind</artifactId><version>${jackson.version}</version></dependency>
       <dependency><groupId>com.h2database</groupId><artifactId>h2</artifactId><version>${h2.version}</version></dependency>
       <dependency><groupId>org.slf4j</groupId><artifactId>slf4j-api</artifactId><version>${slf4j.version}</version></dependency>
