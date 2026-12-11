@@ -22,6 +22,8 @@ final class StubEsServer implements AutoCloseable {
     private final Map<String, String> lastBodies = new ConcurrentHashMap<String, String>();
 
     volatile String bulkResponse = "{\"errors\":false,\"items\":[]}";
+    volatile int bulkStatus = 200;
+    volatile int deleteStatus = 200;
     volatile int indexHeadStatus = 200;
     volatile int createIndexStatus = 200;
     volatile String createIndexResponse = "{\"acknowledged\":true,\"shards_acknowledged\":true,"
@@ -55,8 +57,12 @@ final class StubEsServer implements AutoCloseable {
                     + "\"minimum_index_compatibility_version\":\"6.0.0-beta1\"},"
                     + "\"tagline\":\"You Know, for Search\"}");
         } else if ("POST".equals(method) && "/_bulk".equals(path)) {
-            send(exchange, 200, bulkResponse);
+            send(exchange, bulkStatus, bulkStatus == 200 ? bulkResponse : errorBody("bulk boom", bulkStatus));
         } else if ("POST".equals(method) && path.endsWith("/_delete_by_query")) {
+            if (deleteStatus != 200) {
+                send(exchange, deleteStatus, errorBody("delete boom", deleteStatus));
+                return;
+            }
             send(exchange, 200, "{\"took\":1,\"timed_out\":false,\"total\":" + deleted + ",\"deleted\":" + deleted
                     + ",\"batches\":1,\"version_conflicts\":0,\"noops\":0,"
                     + "\"retries\":{\"bulk\":0,\"search\":0},\"throttled_millis\":0,"
@@ -70,6 +76,10 @@ final class StubEsServer implements AutoCloseable {
         } else {
             send(exchange, 404, "{\"error\":\"not found\"}");
         }
+    }
+
+    private static String errorBody(String reason, int status) {
+        return "{\"error\":{\"type\":\"internal_server_error\",\"reason\":\"" + reason + "\"},\"status\":" + status + "}";
     }
 
     private static void send(HttpExchange exchange, int status, String json) throws IOException {
@@ -94,7 +104,11 @@ final class StubEsServer implements AutoCloseable {
     }
 
     String baseUrl() {
-        return "http://127.0.0.1:" + server.getAddress().getPort();
+        return "http://127.0.0.1:" + port();
+    }
+
+    int port() {
+        return server.getAddress().getPort();
     }
 
     String lastBody(String path) {

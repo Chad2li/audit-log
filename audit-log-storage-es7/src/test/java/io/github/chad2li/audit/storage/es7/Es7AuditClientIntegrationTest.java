@@ -13,6 +13,8 @@ import org.elasticsearch.action.get.GetRequest;
 import org.elasticsearch.action.get.GetResponse;
 import org.elasticsearch.client.RequestOptions;
 import org.elasticsearch.client.RestClient;
+import org.elasticsearch.client.core.CountRequest;
+import org.elasticsearch.index.query.QueryBuilders;
 import org.elasticsearch.client.RestHighLevelClient;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assumptions;
@@ -86,6 +88,13 @@ class Es7AuditClientIntegrationTest {
         assertTrue(written.isExists());
         assertEquals(EVENT_ID, written.getSourceAsMap().get("eventId"));
         assertEquals("es7-it", written.getSourceAsMap().get("title"));
+
+        event.setTitle("es7-it-rewrite");
+        store.write(Collections.singletonList(event));
+        client.indices().refresh(new RefreshRequest(INDEX), RequestOptions.DEFAULT);
+        assertEquals("es7-it-rewrite", get(EVENT_ID).getSourceAsMap().get("title"));
+        CountRequest countRequest = new CountRequest(INDEX).query(QueryBuilders.termQuery("eventId", EVENT_ID));
+        assertEquals(1L, client.count(countRequest, RequestOptions.DEFAULT).getCount());
 
         EsAuditCleaner cleaner = new EsAuditCleaner(new RestHighLevelEsAuditClient(client), properties, 180);
         CleanResult result = cleaner.cleanExpired();

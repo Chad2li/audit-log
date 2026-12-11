@@ -71,8 +71,8 @@ public class UserService {
 ## 使用 ES 存储
 
 引入 `audit-log-storage-es7` 或 `audit-log-storage-es8` 即可，没有额外的存储开关：依赖存在时
-自动配置会提供对应版本的客户端，`AuditAutoConfiguration` 检测到 `EsAuditClient` 后把存储与清理
-切换到 ES。
+自动配置会提供对应版本的客户端（优先于 Boot 自带的 ES 自动配置，保证下面的 `audit.es.*` 生效），
+`AuditAutoConfiguration` 检测到 `EsAuditClient` 后把存储与清理切换到 ES。
 
 ```xml
 <dependency>
@@ -105,7 +105,9 @@ audit:
 - 文档 `_id` 取 `eventId`，批量写入使用 index（覆盖）语义，重试幂等；部分失败汇总原因后抛出，交由投递器重试/死信。
 - 清理沿用 `AuditCleaner.cleanExpired()`，按 `createdAt`（epoch millis）分批 `delete_by_query`，索引不存在时直接返回 0。
 - 字段统一 camelCase，`contentJson` 为动态 object，`createdAt` 映射 `date`/`epoch_millis`。
-- 同一应用只应引入 es7 或 es8 之一；同时引入多个客户端或同时存在 JDBC 属于不支持组合，交由 Spring 的重复 Bean 机制处理。
+- 同一应用只应引入 es7 或 es8 之一；同时引入多个客户端属于不支持组合，交由 Spring 的重复 Bean 机制处理。
+- 引入本模块后 `audit.es.*` 优先于 `spring.elasticsearch.*`；如需沿用 Boot 的连接配置，请自行定义 `RestHighLevelClient`（7.x）或 `RestClient` / `ElasticsearchClient`（8.x）Bean 覆盖。
+- 同时存在 JDBC 与 ES 时优先 ES（ES 是显式引入的存储实现）；只引入 starter 时仍走 JDBC。
 
 ## 多列联合比较（加密随机盐/IV 等）
 

@@ -39,6 +39,8 @@ public class RestHighLevelEsAuditClient implements EsAuditClient {
             }
         } catch (IOException e) {
             throw new EsAuditClientException("bulk index failed for index " + index, e);
+        } catch (ElasticsearchException e) {
+            throw new EsAuditClientException("bulk index failed for index " + index, e);
         }
     }
 
@@ -54,6 +56,8 @@ public class RestHighLevelEsAuditClient implements EsAuditClient {
             return client.deleteByQuery(request, RequestOptions.DEFAULT).getDeleted();
         } catch (IOException e) {
             throw new EsAuditClientException("delete by query failed for index " + index, e);
+        } catch (ElasticsearchException e) {
+            throw new EsAuditClientException("delete by query failed for index " + index, e);
         }
     }
 
@@ -62,6 +66,8 @@ public class RestHighLevelEsAuditClient implements EsAuditClient {
         try {
             return client.indices().exists(new GetIndexRequest(index), RequestOptions.DEFAULT);
         } catch (IOException e) {
+            throw new EsAuditClientException("check index existence failed for index " + index, e);
+        } catch (ElasticsearchException e) {
             throw new EsAuditClientException("check index existence failed for index " + index, e);
         }
     }

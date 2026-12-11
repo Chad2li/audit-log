@@ -118,4 +118,31 @@ class RestHighLevelEsAuditClientTest {
         String body = server.lastBody("/_bulk");
         assertTrue(body.contains("\"tenantId\":\"t1\""), body);
     }
+
+    @Test
+    void bulkServerErrorIsWrapped() {
+        server.bulkStatus = 500;
+
+        EsAuditClientException e = assertThrows(EsAuditClientException.class,
+                () -> client.bulkIndex("audit_log", Collections.singletonList(document())));
+        assertTrue(e.getMessage().contains("bulk index failed"), e.getMessage());
+    }
+
+    @Test
+    void deleteServerErrorIsWrapped() {
+        server.deleteStatus = 500;
+
+        EsAuditClientException e = assertThrows(EsAuditClientException.class,
+                () -> client.deleteByCreatedAtBefore("audit_log", 1000L, 5));
+        assertTrue(e.getMessage().contains("delete by query failed"), e.getMessage());
+    }
+
+    @Test
+    void indexExistsServerErrorIsWrapped() {
+        server.indexHeadStatus = 500;
+
+        EsAuditClientException e = assertThrows(EsAuditClientException.class,
+                () -> client.indexExists("audit_log"));
+        assertTrue(e.getMessage().contains("check index existence failed"), e.getMessage());
+    }
 }
