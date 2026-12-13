@@ -15,8 +15,8 @@
 | `audit-log-storage-es7` | ES 7.x 实现（`RestHighLevelClient`）与自动配置 |
 | `audit-log-storage-es8` | ES 8.x 实现（`elasticsearch-java`）与自动配置 |
 | `audit-log-autoconfigure` | Spring Boot 自动配置（Java 8 字节码） |
-| `audit-log-spring-boot-starter` | Boot 2.x starter（`spring.factories`） |
-| `audit-log-spring-boot3-starter` | Boot 3.x starter（`AutoConfiguration.imports`） |
+| `audit-log-spring-boot-starter` | Boot 2.x starter（自动配置由 `audit-log-autoconfigure` 的 `AutoConfiguration.imports` 注册） |
+| `audit-log-spring-boot3-starter` | Boot 3.x starter（同上） |
 | `audit-log-demo` | 示例与集成测试 |
 
 ## 快速开始
@@ -25,6 +25,12 @@
 <dependency>
   <groupId>io.github.chad2li</groupId>
   <artifactId>audit-log-spring-boot-starter</artifactId>
+  <version>1.2.0</version>
+</dependency>
+<!-- 存储实现必须显式引入且只引入一个：storage-db 或 storage-es7/es8 -->
+<dependency>
+  <groupId>io.github.chad2li</groupId>
+  <artifactId>audit-log-storage-db</artifactId>
   <version>1.2.0</version>
 </dependency>
 <!-- 需要表级变更采集时 -->
@@ -72,7 +78,7 @@ public class UserService {
 
 引入 `audit-log-storage-es7` 或 `audit-log-storage-es8` 即可，没有额外的存储开关：依赖存在时
 自动配置会提供对应版本的客户端（优先于 Boot 自带的 ES 自动配置，保证下面的 `audit.es.*` 生效），
-`AuditAutoConfiguration` 检测到 `EsAuditClient` 后把存储与清理切换到 ES。
+`AuditStorageAutoConfiguration` 在 `EsAuditClient` 存在时把存储与清理切换到 ES。
 
 ```xml
 <dependency>
@@ -105,9 +111,10 @@ audit:
 - 文档 `_id` 取 `eventId`，批量写入使用 index（覆盖）语义，重试幂等；部分失败汇总原因后抛出，交由投递器重试/死信。
 - 清理沿用 `AuditCleaner.cleanExpired()`，按 `createdAt`（epoch millis）分批 `delete_by_query`，索引不存在时直接返回 0。
 - 字段统一 camelCase，`contentJson` 为动态 object，`createdAt` 映射 `date`/`epoch_millis`。
-- 同一应用只应引入 es7 或 es8 之一；同时引入多个客户端属于不支持组合，交由 Spring 的重复 Bean 机制处理。
+- 同一应用只应引入 es7 或 es8 之一；同时引入会因存在多个 `EsAuditClient` 启动失败。
 - 引入本模块后 `audit.es.*` 优先于 `spring.elasticsearch.*`；如需沿用 Boot 的连接配置，请自行定义 `RestHighLevelClient`（7.x）或 `RestClient` / `ElasticsearchClient`（8.x）Bean 覆盖。
-- 同时存在 JDBC 与 ES 时优先 ES（ES 是显式引入的存储实现）；只引入 starter 时仍走 JDBC。
+- 存储由依赖与 Bean 唯一决定：业务自定义 `AuditStore` Bean 或恰好一个存储实现模块；候选为 0 个或多于 1 个时启动失败，不再静默回退 JDBC。
+- 清理器：业务自定义 `AuditCleaner` Bean 优先；否则使用所选存储实现提供的清理器；业务自定义存储且未提供清理器时不注册清理 Bean。
 
 ## 多列联合比较（加密随机盐/IV 等）
 
