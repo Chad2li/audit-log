@@ -2,6 +2,7 @@ package io.github.chad2li.audit.config.annotation;
 
 import io.github.chad2li.audit.core.model.AuditItem;
 import io.github.chad2li.audit.core.model.AuditRule;
+import io.github.chad2li.audit.core.snapshot.ContentHash;
 import io.github.chad2li.audit.core.snapshot.DefaultAuditSnapshot;
 import io.github.chad2li.audit.core.spi.AuditConfigSource;
 import io.github.chad2li.audit.core.spi.AuditSnapshot;
@@ -57,7 +58,6 @@ public class AnnotationAuditConfigSource implements AuditConfigSource {
     public AuditSnapshot load() {
         Map<String, AuditItem> itemsByCode = new LinkedHashMap<String, AuditItem>();
         List<AuditRule> rules = new ArrayList<AuditRule>();
-        long revision = System.currentTimeMillis();
         for (Object bean : beans) {
             if (bean == null) {
                 continue;
@@ -81,7 +81,6 @@ public class AnnotationAuditConfigSource implements AuditConfigSource {
                     item.setContentSpel(emptyToNull(annotation.content()));
                     item.setPriority(annotation.itemPriority());
                     item.setEnabled(true);
-                    item.setRevision(revision);
                     itemsByCode.put(annotation.itemCode(), item);
                 }
                 List<String> argTypes = new ArrayList<String>();
@@ -103,16 +102,73 @@ public class AnnotationAuditConfigSource implements AuditConfigSource {
                 rule.setConditionSpelAfter(emptyToNull(annotation.conditionAfter()));
                 rule.setCollectJson(annotation.collect());
                 rule.setEnabled(true);
-                rule.setRevision(revision);
                 rules.add(rule);
             }
         }
         Map<Long, AuditItem> items = new LinkedHashMap<Long, AuditItem>();
         for (AuditItem item : itemsByCode.values()) {
+            item.setRevision(ContentHash.revision(canonical(item)));
             items.put(item.getId(), item);
         }
+        for (AuditRule rule : rules) {
+            rule.setRevision(ContentHash.revision(canonical(rule)));
+        }
+        long revision = ContentHash.revision(canonicalSnapshot(items, rules));
         return new DefaultAuditSnapshot(revision, rules,
                 Collections.<String, List<AuditRule>>emptyMap(), items);
+    }
+
+    private String canonical(AuditItem item) {
+        StringBuilder sb = new StringBuilder();
+        append(sb, item.getId());
+        append(sb, item.getItemCode());
+        append(sb, item.getModule());
+        append(sb, item.getTitleSpel());
+        append(sb, item.getContentSpel());
+        append(sb, item.getPriority());
+        append(sb, item.isEnabled());
+        return sb.toString();
+    }
+
+    private String canonical(AuditRule rule) {
+        StringBuilder sb = new StringBuilder();
+        append(sb, rule.getId());
+        append(sb, rule.getRuleCode());
+        append(sb, rule.getItemId());
+        append(sb, rule.getPriority());
+        append(sb, rule.getTargetType());
+        append(sb, rule.getClassPattern());
+        append(sb, rule.getMethodPattern());
+        append(sb, rule.getAnnotationPattern());
+        append(sb, rule.getArgsTypePatterns());
+        append(sb, rule.getConditionSpelBefore());
+        append(sb, rule.getConditionSpelAfter());
+        append(sb, rule.getCollectJson());
+        append(sb, rule.isEnabled());
+        return sb.toString();
+    }
+
+    private String canonicalSnapshot(Map<Long, AuditItem> items, List<AuditRule> rules) {
+        List<String> parts = new ArrayList<String>();
+        for (AuditItem item : items.values()) {
+            parts.add("item\u0002" + canonical(item));
+        }
+        for (AuditRule rule : rules) {
+            parts.add("rule\u0002" + canonical(rule));
+        }
+        Collections.sort(parts);
+        StringBuilder sb = new StringBuilder();
+        for (String part : parts) {
+            append(sb, part);
+        }
+        return sb.toString();
+    }
+
+    private void append(StringBuilder sb, Object value) {
+        sb.append('\u0001');
+        if (value != null) {
+            sb.append(value);
+        }
     }
 
     private boolean isBlank(String value) {

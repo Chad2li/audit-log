@@ -3,6 +3,7 @@ package io.github.chad2li.audit.core.match;
 import io.github.chad2li.audit.core.model.AuditItem;
 import io.github.chad2li.audit.core.model.AuditRule;
 import io.github.chad2li.audit.core.model.MethodInfo;
+import io.github.chad2li.audit.core.snapshot.CompiledSnapshot;
 import io.github.chad2li.audit.core.spi.AuditSnapshot;
 
 import java.util.ArrayList;
@@ -11,20 +12,78 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
 
 public class RuleMatcher {
+    private static final int DEFAULT_CACHE_SIZE = 4096;
 
-    private final Map<String, Pattern> patternCache = new java.util.concurrent.ConcurrentHashMap<String, Pattern>();
-    private volatile AuditSnapshot cachedSnapshot;
-    private final Map<String, AuditSnapshot> tenantViews =
-            new java.util.concurrent.ConcurrentHashMap<String, AuditSnapshot>();
+    private final int cacheSize;
+    private final Map<CandidateKey, List<SelectedRule>> candidateCache;
+    private final AtomicLong evaluations = new AtomicLong();
+    private volatile CompiledSnapshot cachedSnapshot;
+
+    public RuleMatcher() {
+        this(DEFAULT_CACHE_SIZE);
+    }
+
+    /**
+     * @param cacheSize 候选缓存上限；超出后按插入顺序淘汰，快照切换时整体清空。
+     */
+    public RuleMatcher(int cacheSize) {
+        this.cacheSize = Math.max(0, cacheSize);
+        this.candidateCache = new LinkedHashMap<CandidateKey, List<SelectedRule>>(16, 0.75f, true);
+    }
 
     public List<SelectedRule> candidates(AuditSnapshot snapshot, String tenantId, MethodInfo method) {
+        if (snapshot instanceof CompiledSnapshot) {
+            return candidates((CompiledSnapshot) snapshot, tenantId, method);
+        }
+        return evaluate(snapshot, tenantId, method);
+    }
+
+    public List<SelectedRule> candidates(CompiledSnapshot snapshot, String tenantId, MethodInfo method) {
+        if (snapshot == null || method == null || cacheSize == 0) {
+            return evaluate(snapshot, tenantId, method);
+        }
+        CandidateKey key = new CandidateKey(nullToEmpty(tenantId), method);
+        synchronized (candidateCache) {
+            syncSnapshot(snapshot);
+            List<SelectedRule> cached = candidateCache.get(key);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        List<SelectedRule> computed = evaluate(snapshot, tenantId, method);
+        List<SelectedRule> immutable = Collections.unmodifiableList(computed);
+        synchronized (candidateCache) {
+            syncSnapshot(snapshot);
+            if (cachedSnapshot != snapshot) {
+                // 计算期间快照已切换：结果属于旧快照，不写入新快照的缓存。
+                return immutable;
+            }
+            candidateCache.put(key, immutable);
+            while (candidateCache.size() > cacheSize) {
+                Object eldest = candidateCache.keySet().iterator().next();
+                candidateCache.remove(eldest);
+            }
+        }
+        return immutable;
+    }
+
+    private void syncSnapshot(CompiledSnapshot snapshot) {
+        if (cachedSnapshot != snapshot) {
+            candidateCache.clear();
+            cachedSnapshot = snapshot;
+        }
+    }
+
+    private List<SelectedRule> evaluate(AuditSnapshot snapshot, String tenantId, MethodInfo method) {
         if (snapshot == null || method == null) {
             return Collections.emptyList();
         }
-        AuditSnapshot view = view(snapshot, tenantId);
+        evaluations.incrementAndGet();
+        AuditSnapshot view = snapshot.forTenant(tenantId);
         Map<Long, AuditRule> bestPerItem = new LinkedHashMap<Long, AuditRule>();
         for (AuditRule rule : view.defaultRules()) {
             if (!rule.isEnabled() || rule.getItemId() == null) {
@@ -33,7 +92,7 @@ public class RuleMatcher {
             if (rule.getTargetType() != AuditRule.TargetType.METHOD) {
                 continue;
             }
-            if (!matches(rule, method)) {
+            if (!matchesSnapshotRule(snapshot, rule, method)) {
                 continue;
             }
             AuditRule current = bestPerItem.get(rule.getItemId());
@@ -63,6 +122,13 @@ public class RuleMatcher {
         return result;
     }
 
+    private boolean matchesSnapshotRule(AuditSnapshot snapshot, AuditRule rule, MethodInfo method) {
+        if (snapshot instanceof CompiledSnapshot) {
+            return ((CompiledSnapshot) snapshot).matches(rule, method);
+        }
+        return matches(rule, method);
+    }
+
     private int compareRule(AuditRule a, AuditRule b) {
         int p = Integer.compare(a.getPriority(), b.getPriority());
         if (p != 0) {
@@ -73,7 +139,10 @@ public class RuleMatcher {
         return ac.compareTo(bc);
     }
 
-    boolean matches(AuditRule rule, MethodInfo method) {
+    /**
+     * 未编译快照的回退匹配。生产路径使用 {@link CompiledSnapshot}，不会走到这里。
+     */
+    public static boolean matches(AuditRule rule, MethodInfo method) {
         if (!isBlank(rule.getExcludePattern())
                 && (wildcard(rule.getExcludePattern(), method.getClassName())
                 || wildcard(rule.getExcludePattern(), method.getMethodName()))) {
@@ -109,51 +178,24 @@ public class RuleMatcher {
                 }
             }
         }
-        if (!isBlank(rule.getReturnTypePattern()) && !wildcard(rule.getReturnTypePattern(), method.getReturnTypeName())) {
-            return false;
-        }
-        return true;
+        return isBlank(rule.getReturnTypePattern())
+                || wildcard(rule.getReturnTypePattern(), method.getReturnTypeName());
     }
 
-    private AuditSnapshot view(AuditSnapshot snapshot, String tenantId) {
-        String tid = tenantId == null ? "" : tenantId;
-        if (cachedSnapshot != snapshot) {
-            synchronized (this) {
-                if (cachedSnapshot != snapshot) {
-                    tenantViews.clear();
-                    cachedSnapshot = snapshot;
-                }
-            }
-        }
-        AuditSnapshot view = tenantViews.get(tid);
-        if (view != null) {
-            return view;
-        }
-        AuditSnapshot computed = snapshot.forTenant(tid);
-        AuditSnapshot prior = tenantViews.putIfAbsent(tid, computed);
-        return prior != null ? prior : computed;
-    }
-
-    private boolean isBlank(String value) {
+    private static boolean isBlank(String value) {
         return value == null || value.trim().isEmpty();
     }
 
-    boolean wildcard(String glob, String text) {
+    static boolean wildcard(String glob, String text) {
         if (glob == null || text == null) {
             return false;
         }
-        Pattern pattern = compiled(glob);
-        return pattern.matcher(text).matches();
+        return Pattern.compile(toRegex(glob)).matcher(text).matches();
     }
 
-    private Pattern compiled(String glob) {
-        Pattern pattern = patternCache.get(glob);
-        if (pattern != null) {
-            return pattern;
-        }
-        Pattern created = Pattern.compile(toRegex(glob));
-        Pattern prior = patternCache.putIfAbsent(glob, created);
-        return prior != null ? prior : created;
+    /** 实际规则扫描次数；命中缓存不计数。仅用于测试与诊断。 */
+    long evaluationCount() {
+        return evaluations.get();
     }
 
     public static String toRegex(String glob) {
@@ -179,5 +221,34 @@ public class RuleMatcher {
         }
         sb.append('$');
         return sb.toString();
+    }
+
+    private String nullToEmpty(String value) {
+        return value == null ? "" : value;
+    }
+
+    private static final class CandidateKey {
+        private final String tenantId;
+        private final MethodInfo method;
+
+        private CandidateKey(String tenantId, MethodInfo method) {
+            this.tenantId = tenantId;
+            this.method = method;
+        }
+
+        @Override public boolean equals(Object other) {
+            if (this == other) {
+                return true;
+            }
+            if (!(other instanceof CandidateKey)) {
+                return false;
+            }
+            CandidateKey that = (CandidateKey) other;
+            return tenantId.equals(that.tenantId) && method.equals(that.method);
+        }
+
+        @Override public int hashCode() {
+            return 31 * tenantId.hashCode() + method.hashCode();
+        }
     }
 }

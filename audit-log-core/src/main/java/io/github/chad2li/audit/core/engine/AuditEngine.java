@@ -7,6 +7,7 @@ import io.github.chad2li.audit.core.match.SelectedRule;
 import io.github.chad2li.audit.core.model.AuditEvent;
 import io.github.chad2li.audit.core.model.AuditSubject;
 import io.github.chad2li.audit.core.model.MethodInfo;
+import io.github.chad2li.audit.core.snapshot.CompiledSnapshot;
 import io.github.chad2li.audit.core.snapshot.SnapshotManager;
 import io.github.chad2li.audit.core.spi.AuditContextProvider;
 import io.github.chad2li.audit.core.spi.AuditInterceptor;
@@ -53,6 +54,7 @@ public class AuditEngine implements AuditInterceptor {
     private final AuditDispatcher dispatcher;
     private final DeliveryPolicy deliveryPolicy;
     private final AuditMetrics metrics;
+    private volatile CompiledSnapshot lastSnapshot;
 
     public AuditEngine(SnapshotManager snapshots, RuleMatcher matcher, SpelSandbox sandbox,
                        CollectEngine collectEngine, RenderEngine renderEngine,
@@ -71,20 +73,12 @@ public class AuditEngine implements AuditInterceptor {
     }
 
     @Override
-    public boolean supports(MethodInfo method) {
-        if (method == null || snapshots == null) {
-            return false;
-        }
-        AuditSubject subject = subject();
-        return !matcher.candidates(snapshots.current(), subject.getTenantId(), method).isEmpty();
-    }
-
-    @Override
     public Object intercept(AuditInvocation invocation) throws Throwable {
         long start = System.currentTimeMillis();
         MethodInfo method = invocation.method();
         AuditSubject subject = subject();
-        List<SelectedRule> candidates = matcher.candidates(snapshots.current(), subject.getTenantId(), method);
+        CompiledSnapshot snapshot = snapshot();
+        List<SelectedRule> candidates = matcher.candidates(snapshot, subject.getTenantId(), method);
         if (candidates.isEmpty()) {
             return invocation.proceed();
         }
@@ -137,7 +131,7 @@ public class AuditEngine implements AuditInterceptor {
                 deliver(event);
             } catch (RuntimeException e) {
                 count("audit.deliver.error");
-                log.warn("deliver audit event failed, event={}", event.getEventId(), e);
+                log.error("deliver audit event failed, event={}", event.getEventId(), e);
             }
         }
         if (error != null) {
@@ -278,6 +272,20 @@ public class AuditEngine implements AuditInterceptor {
                 }
             }
         });
+    }
+
+    private CompiledSnapshot snapshot() {
+        CompiledSnapshot snapshot = snapshots.current();
+        if (snapshot != lastSnapshot) {
+            synchronized (this) {
+                if (snapshot != lastSnapshot) {
+                    lastSnapshot = snapshot;
+                    // 快照切换后旧的 SpEL 表达式缓存不再有意义，整体清空以限制增长。
+                    sandbox.clearCache();
+                }
+            }
+        }
+        return snapshot;
     }
 
     private AuditSubject subject() {
