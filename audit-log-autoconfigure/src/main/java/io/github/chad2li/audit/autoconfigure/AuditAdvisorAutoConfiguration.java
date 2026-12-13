@@ -7,6 +7,8 @@ import org.springframework.aop.Advisor;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Condition;
 import org.springframework.context.annotation.ConditionContext;
@@ -34,7 +36,9 @@ public class AuditAdvisorAutoConfiguration {
 class AuditBasePackagesCondition implements Condition {
     @Override
     public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
-        String basePackages = context.getEnvironment().getProperty("audit.base-packages");
+        String basePackages = Binder.get(context.getEnvironment())
+                .bind("audit.base-packages", Bindable.of(String.class))
+                .orElse(null);
         return basePackages != null && !basePackages.trim().isEmpty();
     }
 }
