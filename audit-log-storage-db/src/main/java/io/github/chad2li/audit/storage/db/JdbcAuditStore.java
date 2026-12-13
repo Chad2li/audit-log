@@ -6,7 +6,10 @@ import io.github.chad2li.audit.core.spi.AuditStore;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -14,6 +17,12 @@ import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * JDBC 审计存储。
+ *
+ * <p>写入使用独立事务（{@code REQUIRES_NEW}），业务事务回滚不会撤销审计行；
+ * 没有事务管理器时退化为自动提交，不依赖 {@code @Transactional} 代理。</p>
+ */
 public class JdbcAuditStore implements AuditStore {
     private static final String EXTRA_SQL =
             "INSERT INTO audit_log_extra (event_id, title, content, content_json, content_schema_version, created_at) " +
@@ -25,18 +34,42 @@ public class JdbcAuditStore implements AuditStore {
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     private final JdbcTemplate jdbc;
+    private final TransactionTemplate transactionTemplate;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public JdbcAuditStore(JdbcTemplate jdbc) {
+        this(jdbc, null);
+    }
+
+    public JdbcAuditStore(JdbcTemplate jdbc, PlatformTransactionManager transactionManager) {
         this.jdbc = jdbc;
+        if (transactionManager == null) {
+            this.transactionTemplate = null;
+        } else {
+            TransactionTemplate template = new TransactionTemplate(transactionManager);
+            template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            this.transactionTemplate = template;
+        }
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void write(final List<AuditEvent> events) {
         if (events == null || events.isEmpty()) {
             return;
         }
+        if (transactionTemplate == null) {
+            doWrite(events);
+            return;
+        }
+        transactionTemplate.execute(new TransactionCallback<Void>() {
+            @Override public Void doInTransaction(org.springframework.transaction.TransactionStatus status) {
+                doWrite(events);
+                return null;
+            }
+        });
+    }
+
+    private void doWrite(final List<AuditEvent> events) {
         List<AuditEvent> batch = new ArrayList<AuditEvent>(events);
         try {
             insertExtra(batch);

@@ -218,7 +218,9 @@ public class AuditEngine implements AuditInterceptor {
             event.setRuleRevision(Long.valueOf(target.rule().getRevision()));
             event.setItemRevision(Long.valueOf(target.item().getRevision()));
             event.setTargetKey(trim(targetKey(changes, tableConfigs), TARGET_KEY_MAX));
-            count("audit.event.total");
+            countTagged("audit.event.total",
+                    "tenant", nonNull(event.getTenantId()),
+                    "rule", nonNull(event.getRuleCode()));
             return event;
         } catch (RuntimeException e) {
             count("audit.render.error");
@@ -350,5 +352,16 @@ public class AuditEngine implements AuditInterceptor {
         if (metrics != null) {
             metrics.increment(name);
         }
+    }
+
+    private void countTagged(String name, String... keyValues) {
+        if (metrics == null) {
+            return;
+        }
+        Map<String, String> tags = new HashMap<String, String>();
+        for (int i = 0; i + 1 < keyValues.length; i += 2) {
+            tags.put(keyValues[i], keyValues[i + 1]);
+        }
+        metrics.increment(name, java.util.Collections.unmodifiableMap(tags));
     }
 }

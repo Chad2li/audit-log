@@ -17,13 +17,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JdbcAuditStoreTest {
     private JdbcTemplate jdbc;
+    private DriverManagerDataSource dataSource;
 
     @BeforeEach
     void setUp() {
-        DriverManagerDataSource ds = new DriverManagerDataSource(
+        dataSource = new DriverManagerDataSource(
                 "jdbc:h2:mem:store_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
-        new ResourceDatabasePopulator(new ClassPathResource("audit-log-storage-mysql.sql")).execute(ds);
-        jdbc = new JdbcTemplate(ds);
+        new ResourceDatabasePopulator(new ClassPathResource("audit-log-storage-mysql.sql")).execute(dataSource);
+        jdbc = new JdbcTemplate(dataSource);
     }
 
     private AuditEvent event(String id) {
@@ -86,5 +87,39 @@ class JdbcAuditStoreTest {
 
         assertEquals(Integer.valueOf(1), jdbc.queryForObject("SELECT COUNT(*) FROM audit_log", Integer.class));
         assertEquals(Integer.valueOf(1), jdbc.queryForObject("SELECT COUNT(*) FROM audit_log_extra", Integer.class));
+    }
+
+    @Test
+    void auditRowsSurviveBusinessRollbackWithRequiresNew() {
+        final org.springframework.transaction.support.TransactionTemplate outer =
+                new org.springframework.transaction.support.TransactionTemplate(
+                        new org.springframework.jdbc.datasource.DataSourceTransactionManager(dataSource));
+        final JdbcAuditStore store = new JdbcAuditStore(jdbc,
+                new org.springframework.jdbc.datasource.DataSourceTransactionManager(dataSource));
+
+        try {
+            outer.execute(new org.springframework.transaction.support.TransactionCallback<Void>() {
+                @Override public Void doInTransaction(org.springframework.transaction.TransactionStatus status) {
+                    jdbc.update("INSERT INTO audit_log_extra(event_id, title, content, content_json, created_at) "
+                            + "VALUES ('business', 't', 'c', '{}', CURRENT_TIMESTAMP)");
+                    store.write(Collections.singletonList(event("e1")));
+                    throw new IllegalStateException("business failure");
+                }
+            });
+        } catch (IllegalStateException expected) {
+            // 业务事务回滚
+        }
+
+        assertEquals(Integer.valueOf(1), jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_log WHERE event_id = 'e1'", Integer.class));
+        assertEquals(Integer.valueOf(0), jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_log_extra WHERE event_id = 'business'", Integer.class));
+    }
+
+    @Test
+    void writeWithoutTransactionManagerUsesAutocommit() {
+        new JdbcAuditStore(jdbc).write(Collections.singletonList(event("e1")));
+        assertEquals(Integer.valueOf(1), jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_log WHERE event_id = 'e1'", Integer.class));
     }
 }

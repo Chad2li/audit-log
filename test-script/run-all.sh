@@ -4,6 +4,8 @@ cd "$(dirname "$0")"
 
 scripts=(
   test-core.sh
+  test-hot-path.sh
+  test-delivery-reliability.sh
   test-config-annotation.sh
   test-config-db.sh
   test-storage-db.sh
