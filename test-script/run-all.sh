@@ -11,8 +11,11 @@ scripts=(
   test-storage-es7.sh
   test-storage-es8.sh
   test-autoconfigure.sh
+  test-storage-selection.sh
+  test-autoconfigure-slices.sh
   test-mybatis.sh
   test-integration.sh
+  test-packaging.sh
   test-es.sh
   test-mysql.sh
 )
