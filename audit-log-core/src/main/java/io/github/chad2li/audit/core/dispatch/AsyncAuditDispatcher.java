@@ -59,51 +59,74 @@ public class AsyncAuditDispatcher implements AuditDispatcher {
         if (event == null) {
             return;
         }
-        if (!running) {
+        boolean direct = false;
+        boolean rejected = false;
+        boolean interrupted = false;
+        boolean enqueued = false;
+        // 与 shutdown 共用同一把锁：running=false 之后不会再有人把事件放进已无人消费的队列。
+        synchronized (this) {
+            if (!running) {
+                direct = true;
+            } else {
+                try {
+                    switch (overflowPolicy) {
+                        case DROP_OLDEST:
+                            if (queue.offer(event)) {
+                                enqueued = true;
+                            } else {
+                                queue.poll();
+                                enqueued = queue.offer(event);
+                            }
+                            break;
+                        case SYNC_FALLBACK:
+                            enqueued = queue.offer(event);
+                            break;
+                        case BLOCK:
+                        default:
+                            enqueued = queue.offer(event, offerTimeoutMillis, TimeUnit.MILLISECONDS);
+                            rejected = !enqueued;
+                            break;
+                    }
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                    direct = true;
+                }
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        if (rejected) {
+            reject(event, new IllegalStateException(
+                    "audit queue is full, offer timed out after " + offerTimeoutMillis + "ms"));
+            return;
+        }
+        if (direct) {
             writeDirect(event);
             return;
         }
-        try {
-            switch (overflowPolicy) {
-                case DROP_OLDEST:
-                    if (!queue.offer(event)) {
-                        queue.poll();
-                        if (!queue.offer(event)) {
-                            writeDirect(event);
-                        }
-                    }
-                    break;
-                case SYNC_FALLBACK:
-                    if (!queue.offer(event)) {
-                        writeDirect(event);
-                    }
-                    break;
-                case BLOCK:
-                default:
-                    if (!queue.offer(event, offerTimeoutMillis, TimeUnit.MILLISECONDS)) {
-                        reject(event, new IllegalStateException(
-                                "audit queue is full, offer timed out after "
-                                        + offerTimeoutMillis + "ms"));
-                    }
-                    break;
-            }
+        if (enqueued) {
             gaugeQueueDepth();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+        } else {
+            // DROP_OLDEST / SYNC_FALLBACK 的兜底同步写入
             writeDirect(event);
         }
     }
 
     private void reject(AuditEvent event, RuntimeException error) {
         increment("audit.queue.rejected", "policy", overflowPolicy.name());
-        if (failureHandler != null) {
-            try {
-                failureHandler.handle(event, error);
-            } catch (RuntimeException e) {
-                log.error("audit failure handler failed for rejected event={}", event.getEventId(), e);
-            }
-        } else {
-            log.error("audit queue rejected event={} after {}ms", event.getEventId(), offerTimeoutMillis, error);
+        handleFailure(event, error);
+    }
+
+    private void handleFailure(AuditEvent event, Throwable error) {
+        if (failureHandler == null) {
+            log.error("audit dispatch failed, event={}", event.getEventId(), error);
+            return;
+        }
+        try {
+            failureHandler.handle(event, error);
+        } catch (RuntimeException e) {
+            log.error("audit failure handler failed, event={}", event.getEventId(), e);
         }
     }
 
@@ -127,12 +150,26 @@ public class AsyncAuditDispatcher implements AuditDispatcher {
             batch.add(first);
             queue.drainTo(batch, batchSize - 1);
             batch.remove(POISON);
-            writeBatch(batch);
+            safeWriteBatch(batch);
         }
         batch.clear();
         queue.drainTo(batch);
-        if (!batch.isEmpty()) {
+        batch.remove(POISON);
+        safeWriteBatch(batch);
+    }
+
+    /** 任何一次批写异常都不能杀死消费线程，否则后续投递永久停止。 */
+    private void safeWriteBatch(List<AuditEvent> batch) {
+        if (batch.isEmpty()) {
+            return;
+        }
+        try {
             writeBatch(batch);
+        } catch (RuntimeException e) {
+            log.error("audit dispatch loop failed, batchSize={}", batch.size(), e);
+            for (AuditEvent event : batch) {
+                handleFailure(event, e);
+            }
         }
     }
 
@@ -156,11 +193,7 @@ public class AsyncAuditDispatcher implements AuditDispatcher {
             }
         }
         for (AuditEvent event : batch) {
-            if (failureHandler != null) {
-                failureHandler.handle(event, last);
-            } else {
-                log.error("audit dispatch failed, event={}", event.getEventId(), last);
-            }
+            handleFailure(event, last);
         }
     }
 
@@ -171,11 +204,7 @@ public class AsyncAuditDispatcher implements AuditDispatcher {
         try {
             store.write(java.util.Collections.singletonList(event));
         } catch (RuntimeException e) {
-            if (failureHandler != null) {
-                failureHandler.handle(event, e);
-            } else {
-                log.error("audit dispatch failed, event={}", event.getEventId(), e);
-            }
+            handleFailure(event, e);
         }
     }
 
@@ -188,20 +217,32 @@ public class AsyncAuditDispatcher implements AuditDispatcher {
     }
 
     private void gaugeQueueDepth() {
-        if (metrics != null) {
-            metrics.gauge("audit.queue.depth", queue.size(), tags("policy", overflowPolicy.name()));
+        try {
+            if (metrics != null) {
+                metrics.gauge("audit.queue.depth", queue.size(), tags("policy", overflowPolicy.name()));
+            }
+        } catch (RuntimeException e) {
+            log.warn("audit metrics gauge failed", e);
         }
     }
 
     private void increment(String name, String key, String value) {
-        if (metrics != null) {
-            metrics.increment(name, tags(key, value));
+        try {
+            if (metrics != null) {
+                metrics.increment(name, tags(key, value));
+            }
+        } catch (RuntimeException e) {
+            log.warn("audit metrics increment failed, name={}", name, e);
         }
     }
 
     private void record(String name, long millis, String key, String value) {
-        if (metrics != null) {
-            metrics.record(name, millis, tags(key, value));
+        try {
+            if (metrics != null) {
+                metrics.record(name, millis, tags(key, value));
+            }
+        } catch (RuntimeException e) {
+            log.warn("audit metrics record failed, name={}", name, e);
         }
     }
 
@@ -213,14 +254,25 @@ public class AsyncAuditDispatcher implements AuditDispatcher {
 
     @Override
     public void shutdown(long timeoutMillis) {
-        running = false;
-        try {
-            if (!queue.offer(POISON, timeoutMillis, TimeUnit.MILLISECONDS)) {
-                worker.interrupt();
+        synchronized (this) {
+            running = false;
+            try {
+                if (!queue.offer(POISON, timeoutMillis, TimeUnit.MILLISECONDS)) {
+                    worker.interrupt();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             }
+        }
+        try {
             worker.join(timeoutMillis);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+        // 工作线程可能已退出而队列里仍有事件；这里兜底排空，并过滤哨兵。
+        List<AuditEvent> leftover = new ArrayList<AuditEvent>();
+        queue.drainTo(leftover);
+        leftover.remove(POISON);
+        safeWriteBatch(leftover);
     }
 }

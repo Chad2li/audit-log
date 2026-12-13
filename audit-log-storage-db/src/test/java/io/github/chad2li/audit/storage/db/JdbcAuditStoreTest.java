@@ -77,6 +77,16 @@ class JdbcAuditStoreTest {
     }
 
     @Test
+    void duplicateEventIsIdempotentWithRequiresNew() {
+        JdbcAuditStore store = new JdbcAuditStore(jdbc,
+                new org.springframework.jdbc.datasource.DataSourceTransactionManager(dataSource));
+        store.write(Collections.singletonList(event("e1")));
+        store.write(Collections.singletonList(event("e1")));
+        assertEquals(Integer.valueOf(1), jdbc.queryForObject("SELECT COUNT(*) FROM audit_log", Integer.class));
+        assertEquals(Integer.valueOf(1), jdbc.queryForObject("SELECT COUNT(*) FROM audit_log_extra", Integer.class));
+    }
+
+    @Test
     void retryStillWritesMainRowWhenExtraAlreadyExists() {
         AuditEvent event = event("e1");
         jdbc.update("INSERT INTO audit_log_extra(event_id, title, content, content_json, created_at) "
