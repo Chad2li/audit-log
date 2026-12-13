@@ -106,7 +106,8 @@ public class DeadLetterHandler implements AuditFailureHandler {
         }
         if (maxBackups == 0) {
             if (!file.delete() && file.exists()) {
-                log.warn("cannot delete dead letter file {}", file);
+                log.warn("cannot delete dead letter file {}, truncating instead", file);
+                truncate();
             }
             return;
         }
@@ -121,7 +122,18 @@ public class DeadLetterHandler implements AuditFailureHandler {
             }
         }
         if (!file.renameTo(backup(1))) {
-            log.warn("cannot rotate dead letter file {} -> {}", file, backup(1));
+            // 轮转失败不能放任文件无界增长：退化为截断，至少保留限额内的事件。
+            log.warn("cannot rotate dead letter file {} -> {}, truncating instead", file, backup(1));
+            truncate();
+        }
+    }
+
+    private void truncate() {
+        try {
+            OutputStream out = new FileOutputStream(file, false);
+            out.close();
+        } catch (IOException e) {
+            log.error("cannot truncate dead letter file {}", file, e);
         }
     }
 
@@ -130,9 +142,14 @@ public class DeadLetterHandler implements AuditFailureHandler {
     }
 
     private void incrementCount() {
-        if (metrics != null) {
+        if (metrics == null) {
+            return;
+        }
+        try {
             metrics.increment("audit.deadletter.count",
                     Collections.singletonMap("storage", "file"));
+        } catch (RuntimeException e) {
+            log.warn("audit metrics increment failed", e);
         }
     }
 }

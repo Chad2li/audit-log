@@ -102,4 +102,46 @@ class AsyncAuditDispatcherTest {
         releaseStore.countDown();
         dispatcher.shutdown(3000);
     }
+
+    @Test
+    void failureHandlerExceptionDoesNotStopConsumer() {
+        final AtomicInteger attempts = new AtomicInteger();
+        AuditStore failingStore = new AuditStore() {
+            @Override public void write(List<AuditEvent> events) {
+                attempts.incrementAndGet();
+                throw new IllegalStateException("db down");
+            }
+        };
+        AuditFailureHandler throwingHandler = new AuditFailureHandler() {
+            @Override public void handle(AuditEvent event, Throwable error) {
+                throw new IllegalStateException("dead letter unavailable");
+            }
+        };
+        AsyncAuditDispatcher dispatcher = new AsyncAuditDispatcher(10, 1, failingStore,
+                throwingHandler, OverflowPolicy.BLOCK, 50L, null);
+
+        dispatcher.dispatch(new AuditEvent());
+        dispatcher.dispatch(new AuditEvent());
+        dispatcher.shutdown(3000);
+
+        assertTrue(attempts.get() >= 2, "consumer must survive a throwing failure handler");
+    }
+
+    @Test
+    void dispatchAfterShutdownWritesDirectly() {
+        final List<AuditEvent> stored = Collections.synchronizedList(new ArrayList<AuditEvent>());
+        AuditStore store = new AuditStore() {
+            @Override public void write(List<AuditEvent> events) { stored.addAll(events); }
+        };
+        AsyncAuditDispatcher dispatcher = new AsyncAuditDispatcher(10, 10, store, null,
+                OverflowPolicy.BLOCK);
+        dispatcher.shutdown(2000);
+
+        AuditEvent afterShutdown = new AuditEvent();
+        afterShutdown.setEventId("after-shutdown");
+        dispatcher.dispatch(afterShutdown);
+
+        assertEquals(1, stored.size());
+        assertEquals("after-shutdown", stored.get(0).getEventId());
+    }
 }

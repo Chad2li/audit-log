@@ -53,7 +53,9 @@ public final class DbValueComparatorRegistry {
                 throw new IllegalArgumentException("duplicate comparator binding: "
                         + normalize(table) + "." + normalize(column));
             }
-            cache.clear();
+            synchronized (cache) {
+                cache.clear();
+            }
         } finally {
             lock.writeLock().unlock();
         }
@@ -96,7 +98,9 @@ public final class DbValueComparatorRegistry {
             }
             if (!pending.isEmpty()) {
                 comparators.putAll(pending);
-                cache.clear();
+                synchronized (cache) {
+                    cache.clear();
+                }
             }
         } finally {
             lock.writeLock().unlock();

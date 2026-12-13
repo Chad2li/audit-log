@@ -34,6 +34,27 @@ class AnnotationAuditConfigSourceTest {
         public void update(String name) { }
     }
 
+    static class CollectVariantService {
+        @AuditLog(itemCode = "USER_UPDATE", module = "用户中心", title = "#collect.name + '更新'",
+                content = "#collect.name", collect = "{\"name\":\"#args[0]\",\"len\":1}",
+                conditionBefore = "#args[0] != null", itemPriority = 5, priority = 10)
+        public void update(String name) { }
+    }
+
+    static class ConditionVariantService {
+        @AuditLog(itemCode = "USER_UPDATE", module = "用户中心", title = "#collect.name + '更新'",
+                content = "#collect.name", collect = "{\"name\":\"#args[0]\"}",
+                conditionBefore = "#args[0] != ''", itemPriority = 5, priority = 10)
+        public void update(String name) { }
+    }
+
+    static class PriorityVariantService {
+        @AuditLog(itemCode = "USER_UPDATE", module = "用户中心", title = "#collect.name + '更新'",
+                content = "#collect.name", collect = "{\"name\":\"#args[0]\"}",
+                conditionBefore = "#args[0] != null", itemPriority = 6, priority = 10)
+        public void update(String name) { }
+    }
+
     @Test
     void revisionsAreStableForUnchangedAnnotations() {
         AnnotationAuditConfigSource source = new AnnotationAuditConfigSource(new UserService());
@@ -45,16 +66,34 @@ class AnnotationAuditConfigSourceTest {
                 second.items().values().iterator().next().getRevision());
         assertEquals(first.defaultRules().get(0).getRevision(),
                 second.defaultRules().get(0).getRevision());
+
+        AuditSnapshot otherInstance = new AnnotationAuditConfigSource(new UserService()).load();
+        assertEquals(first.revision(), otherInstance.revision());
+        assertEquals(first.items().values().iterator().next().getRevision(),
+                otherInstance.items().values().iterator().next().getRevision());
     }
 
     @Test
     void revisionChangesWhenAnyBehaviorFieldChanges() {
-        AuditSnapshot base = new AnnotationAuditConfigSource(new UserService()).load();
-        AuditSnapshot variant = new AnnotationAuditConfigSource(new VariantService()).load();
+        long baseItem = itemRevision(new UserService());
+        long baseRule = ruleRevision(new UserService());
 
-        assertNotEquals(base.revision(), variant.revision());
-        assertNotEquals(base.items().values().iterator().next().getRevision(),
-                variant.items().values().iterator().next().getRevision());
+        // 条目字段：title / itemPriority
+        assertNotEquals(baseItem, itemRevision(new VariantService()));
+        assertNotEquals(baseItem, itemRevision(new PriorityVariantService()));
+
+        // 规则字段：collectJson / conditionBefore / priority
+        assertNotEquals(baseRule, ruleRevision(new CollectVariantService()));
+        assertNotEquals(baseRule, ruleRevision(new ConditionVariantService()));
+        assertNotEquals(baseRule, ruleRevision(new PriorityVariantService()));
+    }
+
+    private long itemRevision(Object bean) {
+        return new AnnotationAuditConfigSource(bean).load().items().values().iterator().next().getRevision();
+    }
+
+    private long ruleRevision(Object bean) {
+        return new AnnotationAuditConfigSource(bean).load().defaultRules().get(0).getRevision();
     }
 
     @Test

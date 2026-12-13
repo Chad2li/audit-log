@@ -69,9 +69,14 @@ public class DirectAuditDispatcher implements AuditDispatcher {
     }
 
     private void recordWrite(long start) {
-        if (metrics != null) {
+        if (metrics == null) {
+            return;
+        }
+        try {
             metrics.record("audit.store.write.millis", System.currentTimeMillis() - start,
                     Collections.singletonMap("storage", store.getClass().getSimpleName()));
+        } catch (RuntimeException e) {
+            log.warn("audit metrics record failed", e);
         }
     }
 

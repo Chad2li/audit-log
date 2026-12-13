@@ -148,13 +148,33 @@ public class PhoneComparator implements DbColumnComparator {
 - 非 Spring 环境可用 `DbValueComparatorRegistry` 手动注册，并传给 `MybatisDbChangeInterceptor`。
 - SDK 不包含任何加密/IV 语义；这里只是“同一比较器负责的列集合”，不存在独立的“列组”实体，同样适用于金额+币种、拆分字段等场景。
 
+## 配置项
+
+```yaml
+audit:
+  queue-offer-timeout-millis: 200      # BLOCK 策略下业务线程最长等待时间，超时进死信
+  dead-letter:
+    path: audit-dead-letter.log
+    max-bytes: 10485760                # 单文件上限，超出后轮转
+    max-backups: 2
+  cache:
+    match-candidates: 4096             # 规则候选缓存条数
+    tenant-views: 1024                 # 每快照租户视图缓存条数
+    expressions: 4096                  # SpEL 表达式缓存条数
+    db-comparators: 8192               # 列比较器解析缓存条数
+```
+
+- 缓存均为有界 LRU；`0` 表示关闭该缓存。快照内容变化会清空候选与 SpEL 缓存。
+- 配置变更后 `SnapshotManager.refresh()` 若内容未变会复用旧快照，不触发重扫。
+- 指标名称：`audit.event.total`（带 `tenant`/`rule` 标签）、`audit.queue.depth`、
+  `audit.queue.rejected`、`audit.store.write.millis`、`audit.deadletter.count`。
+
 ## 运行语义
 
-- **两级 priority**：每个 item 先按 `rule.priority` 取一条 rule，再按 `item.priority` 取一个 item；一次方法调用最多产生 1 条日志。
-- **租户**：`tenant_id` 空串表示默认租户；租户规则覆盖同 `rule_code` 的默认规则，由 `AuditContextProvider` 提供当前主体。
+- **两级 priority**：每个 item 先按 `rule.priority` 取一条 rule，再按 `item.priority` 取一个 item；一次方法调用最多产生 1 条日志。- **租户**：`tenant_id` 空串表示默认租户；租户规则覆盖同 `rule_code` 的默认规则，由 `AuditContextProvider` 提供当前主体。
 - **dbLog**：UPDATE 按原 SQL 的 WHERE 查 `original`（含全部列），执行后按 `primaryKey`（默认 `id`，按数据库标识符规则引用，支持保留字/特殊列名；缺失时用 original 去掉 SET 列后的整行）回查并逐列 diff，`update` 只放变化列；INSERT 的 `original` 为空；DELETE 的 `update` 为空。采集失败写 `_skipped`，不影响业务。
 - **采集过滤**：`dbLog.<table>` 支持 `includeColumns` → `ignoreColumns` → `maskColumns`；`maxRows` 超限时该表退化为 `{"truncated": true, "rowCount": N}`。
-- **事务**：`ALWAYS` 在事务回滚时记录 `status=ROLLED_BACK`；`ON_COMMIT` 仅提交后投递；无事务时立即投递。
+- **事务**：`ALWAYS` 在事务回滚时记录 `status=ROLLED_BACK`；`ON_COMMIT` 仅提交后投递；无事务时立即投递。JDBC 存储使用 `REQUIRES_NEW` 独立事务，业务回滚不会撤销审计行；无事务管理器时退化为自动提交。
 - **失败隔离**：审计侧任何异常都不改变业务返回值/异常；存储重试后进入 `AuditFailureHandler`，默认写本地死信文件。
 
 ## 扩展点
@@ -204,7 +224,10 @@ bash test-script/docker-es.sh stop all
 - MyBatis `ExecutorType.BATCH` 下语句延迟执行，拿不到更新后的行；该表会记 `skipped`（原因 `batch executor ...`），不会产出错误 diff。需要 dbLog 时请使用 SIMPLE/REUSE 执行器。
 - 注解规则按方法签名精确匹配；仅当重载方法都带参数时能区分，零参重载与带参重载共存时零参规则仍可能匹配到带参重载，按 priority 选一条。
 - `content_json` 的 64 KB 裁剪尚未实现；落库列使用 `MEDIUMTEXT`（16 MB），大 dbLog 不会因 `TEXT` 的 64 KB 上限写失败。
-- `ROLLED_BACK` 依赖异步投递（默认 `async: true`）。`async: false` 时存储写在业务事务的 `afterCompletion` 中，回滚事务会连同日志一起回滚。
+- `ROLLED_BACK` 依赖异步投递（默认 `async: true`）。`async: false` 时存储在 `afterCompletion` 同步写入；JDBC 存储使用独立事务，日志仍会保留，自定义存储需自行保证不加入业务事务。
+- `BLOCK` 策略只等待 `audit.queue-offer-timeout-millis`，超时事件进入死信，不会无限阻塞业务线程；极慢存储下仍可能丢弃（转死信）而非保证投递。
+- JDBC 存储使用独立事务。同步投递且发生在业务事务内时，会额外占用一条连接；连接池上限为 1 或已被占满时，业务线程会等待连接直到超时。请为连接池预留余量。
+- 快照复用只以行为内容为准：来源仅 bump `revision`、行为字段未变时，刷新会复用旧快照，事件中的 `rule_revision`/`item_revision` 到下一次行为变更才更新。
 - 未接入 Micrometer，`AuditMetrics` 默认不装配实现。
 - ES 存储当前只支持单写（不与数据库双写）；未提供查询 API、ILM/rollover、多索引或按租户分索引。
 - ES 只支持 7.x / 8.x 两套官方客户端；ES 不可用时写入按投递策略重试并进入死信，不阻塞业务。

@@ -349,8 +349,13 @@ public class AuditEngine implements AuditInterceptor {
     }
 
     private void count(String name) {
-        if (metrics != null) {
+        if (metrics == null) {
+            return;
+        }
+        try {
             metrics.increment(name);
+        } catch (RuntimeException e) {
+            log.warn("audit metrics increment failed, name={}", name, e);
         }
     }
 
@@ -358,10 +363,14 @@ public class AuditEngine implements AuditInterceptor {
         if (metrics == null) {
             return;
         }
-        Map<String, String> tags = new HashMap<String, String>();
-        for (int i = 0; i + 1 < keyValues.length; i += 2) {
-            tags.put(keyValues[i], keyValues[i + 1]);
+        try {
+            Map<String, String> tags = new HashMap<String, String>();
+            for (int i = 0; i + 1 < keyValues.length; i += 2) {
+                tags.put(keyValues[i], keyValues[i + 1]);
+            }
+            metrics.increment(name, java.util.Collections.unmodifiableMap(tags));
+        } catch (RuntimeException e) {
+            log.warn("audit metrics increment failed, name={}", name, e);
         }
-        metrics.increment(name, java.util.Collections.unmodifiableMap(tags));
     }
 }
