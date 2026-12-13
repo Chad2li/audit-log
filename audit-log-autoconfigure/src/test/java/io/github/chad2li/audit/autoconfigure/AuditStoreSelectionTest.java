@@ -1,6 +1,5 @@
 package io.github.chad2li.audit.autoconfigure;
 
-import io.github.chad2li.audit.core.model.AuditEvent;
 import io.github.chad2li.audit.core.spi.AuditStore;
 import io.github.chad2li.audit.storage.db.JdbcAuditStore;
 import io.github.chad2li.audit.storage.es.EsAuditClient;
@@ -8,49 +7,43 @@ import io.github.chad2li.audit.storage.es.EsAuditDocument;
 import io.github.chad2li.audit.storage.es.EsAuditStore;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.BeansException;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AuditStoreSelectionTest {
     static class FakeEsAuditClient implements EsAuditClient {
-        @Override
-        public void bulkIndex(String index, List<EsAuditDocument> documents) {
-        }
-
-        @Override
-        public long deleteByCreatedAtBefore(String index, long cutoffEpochMillis, int maxDocs) {
-            return 0;
-        }
-
-        @Override
-        public boolean indexExists(String index) {
-            return true;
-        }
-
-        @Override
-        public void createIndex(String index, String createIndexBody) {
-        }
+        @Override public void bulkIndex(String index, List<EsAuditDocument> documents) { }
+        @Override public long deleteByCreatedAtBefore(String index, long cutoffEpochMillis, int maxDocs) { return 0; }
+        @Override public boolean indexExists(String index) { return true; }
+        @Override public void createIndex(String index, String createIndexBody) { }
     }
 
     static AnnotationConfigApplicationContext context() {
+        return context(true);
+    }
+
+    static AnnotationConfigApplicationContext context(boolean enabled) {
         Map<String, Object> props = new HashMap<String, Object>();
+        props.put("audit.enabled", String.valueOf(enabled));
         props.put("audit.base-packages", "io.github.chad2li.audit.testfixture");
         props.put("audit.async", "false");
         props.put("audit.dead-letter.path", "target/test-dead-letter.log");
         AnnotationConfigApplicationContext ctx = new AnnotationConfigApplicationContext();
         ctx.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", props));
-        ctx.register(AuditAutoConfiguration.class);
+        ctx.register(AuditAutoConfiguration.class, AuditStorageAutoConfiguration.class);
         return ctx;
     }
 
@@ -62,17 +55,9 @@ class AuditStoreSelectionTest {
         return new JdbcTemplate(dataSource);
     }
 
-    @Test
-    void esClientSelectsEsStore() {
-        AnnotationConfigApplicationContext ctx = context();
-        ctx.registerBean("fakeEsClient", EsAuditClient.class, FakeEsAuditClient::new);
-        ctx.registerBean("jdbc", JdbcTemplate.class, () -> h2Jdbc("store_es_jdbc"));
-        ctx.refresh();
-        try {
-            assertInstanceOf(EsAuditStore.class, ctx.getBean(AuditStore.class));
-        } finally {
-            ctx.close();
-        }
+    private static String failureMessage(AnnotationConfigApplicationContext ctx) {
+        BeansException ex = assertThrows(BeansException.class, ctx::refresh);
+        return NestedExceptionUtils.getMostSpecificCause(ex).getMessage();
     }
 
     @Test
@@ -88,46 +73,69 @@ class AuditStoreSelectionTest {
     }
 
     @Test
-    void nothingSelectsNoopStore() {
-        AnnotationConfigApplicationContext ctx = context();
-        ctx.refresh();
-        try {
-            AuditStore store = ctx.getBean(AuditStore.class);
-            assertFalse(store instanceof EsAuditStore);
-            assertFalse(store instanceof JdbcAuditStore);
-            store.write(Collections.<AuditEvent>emptyList());
-        } finally {
-            ctx.close();
-        }
-    }
-
-    @Test
-    void businessStoreWins() {
-        AuditStore custom = new AuditStore() {
-            @Override
-            public void write(List<AuditEvent> events) {
-            }
-        };
-        AnnotationConfigApplicationContext ctx = context();
-        ctx.registerBean("customStore", AuditStore.class, () -> custom);
-        ctx.registerBean("fakeEsClient", EsAuditClient.class, FakeEsAuditClient::new);
-        ctx.refresh();
-        try {
-            assertSame(custom, ctx.getBean(AuditStore.class));
-            assertEquals(1, ctx.getBeanNamesForType(AuditStore.class).length);
-        } finally {
-            ctx.close();
-        }
-    }
-
-    @Test
-    void esClientTakesPrecedenceOverJdbc() {
+    void esClientSelectsEsStore() {
         AnnotationConfigApplicationContext ctx = context();
         ctx.registerBean("fakeEsClient", EsAuditClient.class, FakeEsAuditClient::new);
-        ctx.registerBean("jdbc", JdbcTemplate.class, () -> h2Jdbc("store_precedence"));
         ctx.refresh();
         try {
             assertInstanceOf(EsAuditStore.class, ctx.getBean(AuditStore.class));
+        } finally {
+            ctx.close();
+        }
+    }
+
+    @Test
+    void noStoreFailsStartupWithActionableMessage() {
+        AnnotationConfigApplicationContext ctx = context();
+        String message = failureMessage(ctx);
+        assertTrue(message.contains("No audit store"), message);
+        assertTrue(message.contains("JdbcTemplate"), message);
+        assertTrue(message.contains("EsAuditClient"), message);
+        ctx.close();
+    }
+
+    @Test
+    void twoBackendsFailStartup() {
+        AnnotationConfigApplicationContext ctx = context();
+        ctx.registerBean("jdbc", JdbcTemplate.class, () -> h2Jdbc("store_two"));
+        ctx.registerBean("fakeEsClient", EsAuditClient.class, FakeEsAuditClient::new);
+        String message = failureMessage(ctx);
+        assertTrue(message.contains("db"), message);
+        assertTrue(message.contains("es"), message);
+        ctx.close();
+    }
+
+    @Test
+    void businessStoreIsUsedAlone() {
+        AuditStore custom = events -> { };
+        AnnotationConfigApplicationContext ctx = context();
+        ctx.registerBean("customStore", AuditStore.class, () -> custom);
+        ctx.refresh();
+        try {
+            assertSame(custom, ctx.getBean(AuditStore.class));
+        } finally {
+            ctx.close();
+        }
+    }
+
+    @Test
+    void businessStorePlusBackendFails() {
+        AuditStore custom = events -> { };
+        AnnotationConfigApplicationContext ctx = context();
+        ctx.registerBean("customStore", AuditStore.class, () -> custom);
+        ctx.registerBean("jdbc", JdbcTemplate.class, () -> h2Jdbc("store_business_plus"));
+        String message = failureMessage(ctx);
+        assertTrue(message.contains("customStore"), message);
+        assertTrue(message.contains("db"), message);
+        ctx.close();
+    }
+
+    @Test
+    void disabledAuditDoesNotRequireStore() {
+        AnnotationConfigApplicationContext ctx = context(false);
+        ctx.refresh();
+        try {
+            assertEquals(0, ctx.getBeanNamesForType(AuditStore.class).length);
         } finally {
             ctx.close();
         }

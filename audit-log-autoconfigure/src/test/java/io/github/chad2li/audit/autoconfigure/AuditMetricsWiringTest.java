@@ -16,6 +16,8 @@ class AuditMetricsWiringTest {
         AnnotationConfigApplicationContext ctx = AuditStoreSelectionTest.context();
         AuditMetrics metrics = new AuditMetrics() { };
         ctx.registerBean("customMetrics", AuditMetrics.class, () -> metrics);
+        ctx.registerBean("jdbc", org.springframework.jdbc.core.JdbcTemplate.class,
+                () -> AuditStoreSelectionTest.h2Jdbc("metrics_wiring"));
         ctx.refresh();
         try {
             AuditEngine engine = ctx.getBean(AuditEngine.class);
