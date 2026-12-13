@@ -68,16 +68,24 @@ public class JdbcAuditConfigSource implements AuditConfigSource {
                     new RowMapper<AuditRule>() {
                         @Override public AuditRule mapRow(ResultSet rs, int rowNum) throws SQLException {
                             AuditRule rule = new AuditRule();
-                            rule.setId(rs.getLong("id"));
+                            long id = rs.getLong("id");
+                            String ruleCode = rs.getString("rule_code");
+                            rule.setId(id);
                             rule.setTenantId(rs.getString("tenant_id"));
-                            rule.setRuleCode(rs.getString("rule_code"));
+                            rule.setRuleCode(ruleCode);
                             rule.setItemId(rs.getLong("item_id"));
                             rule.setPriority(rs.getInt("priority"));
-                            rule.setTargetType(AuditRule.TargetType.valueOf(rs.getString("target_type")));
+                            String targetType = rs.getString("target_type");
+                            try {
+                                rule.setTargetType(AuditRule.TargetType.valueOf(targetType));
+                            } catch (RuntimeException e) {
+                                throw new AuditConfigException("invalid target_type for audit_rule, id=" + id
+                                        + ", rule_code=" + ruleCode + ", value=" + targetType, e);
+                            }
                             rule.setClassPattern(rs.getString("class_pattern"));
                             rule.setMethodPattern(rs.getString("method_pattern"));
                             rule.setAnnotationPattern(rs.getString("annotation_pattern"));
-                            rule.setArgsTypePatterns(parseList(rs.getString("args_type_patterns")));
+                            rule.setArgsTypePatterns(parseList(rs.getString("args_type_patterns"), id, ruleCode));
                             rule.setReturnTypePattern(rs.getString("return_type_pattern"));
                             rule.setExcludePattern(rs.getString("exclude_pattern"));
                             rule.setConditionSpelBefore(rs.getString("condition_spel_before"));
@@ -113,14 +121,15 @@ public class JdbcAuditConfigSource implements AuditConfigSource {
         }
     }
 
-    private List<String> parseList(String json) {
+    private List<String> parseList(String json, long id, String ruleCode) {
         if (json == null || json.trim().isEmpty()) {
             return Collections.emptyList();
         }
         try {
             return mapper.readValue(json, List.class);
         } catch (Exception e) {
-            throw new AuditConfigException("invalid args_type_patterns: " + json, e);
+            throw new AuditConfigException("invalid args_type_patterns for audit_rule, id=" + id
+                    + ", rule_code=" + ruleCode + ", value=" + json, e);
         }
     }
 }

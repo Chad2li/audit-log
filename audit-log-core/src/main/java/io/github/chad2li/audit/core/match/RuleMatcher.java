@@ -15,11 +15,16 @@ import java.util.regex.Pattern;
 
 public class RuleMatcher {
 
+    private final Map<String, Pattern> patternCache = new java.util.concurrent.ConcurrentHashMap<String, Pattern>();
+    private volatile AuditSnapshot cachedSnapshot;
+    private final Map<String, AuditSnapshot> tenantViews =
+            new java.util.concurrent.ConcurrentHashMap<String, AuditSnapshot>();
+
     public List<SelectedRule> candidates(AuditSnapshot snapshot, String tenantId, MethodInfo method) {
         if (snapshot == null || method == null) {
             return Collections.emptyList();
         }
-        AuditSnapshot view = snapshot.forTenant(tenantId);
+        AuditSnapshot view = view(snapshot, tenantId);
         Map<Long, AuditRule> bestPerItem = new LinkedHashMap<Long, AuditRule>();
         for (AuditRule rule : view.defaultRules()) {
             if (!rule.isEnabled() || rule.getItemId() == null) {
@@ -110,15 +115,45 @@ public class RuleMatcher {
         return true;
     }
 
+    private AuditSnapshot view(AuditSnapshot snapshot, String tenantId) {
+        String tid = tenantId == null ? "" : tenantId;
+        if (cachedSnapshot != snapshot) {
+            synchronized (this) {
+                if (cachedSnapshot != snapshot) {
+                    tenantViews.clear();
+                    cachedSnapshot = snapshot;
+                }
+            }
+        }
+        AuditSnapshot view = tenantViews.get(tid);
+        if (view != null) {
+            return view;
+        }
+        AuditSnapshot computed = snapshot.forTenant(tid);
+        AuditSnapshot prior = tenantViews.putIfAbsent(tid, computed);
+        return prior != null ? prior : computed;
+    }
+
     private boolean isBlank(String value) {
         return value == null || value.trim().isEmpty();
     }
 
-    static boolean wildcard(String glob, String text) {
+    boolean wildcard(String glob, String text) {
         if (glob == null || text == null) {
             return false;
         }
-        return Pattern.compile(toRegex(glob)).matcher(text).matches();
+        Pattern pattern = compiled(glob);
+        return pattern.matcher(text).matches();
+    }
+
+    private Pattern compiled(String glob) {
+        Pattern pattern = patternCache.get(glob);
+        if (pattern != null) {
+            return pattern;
+        }
+        Pattern created = Pattern.compile(toRegex(glob));
+        Pattern prior = patternCache.putIfAbsent(glob, created);
+        return prior != null ? prior : created;
     }
 
     public static String toRegex(String glob) {
