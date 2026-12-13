@@ -56,4 +56,31 @@ class JdbcAuditConfigSourceTest {
         assertTrue(!snapshot.tenantRules().get("t2").get(0).isEnabled());
         assertEquals(3, snapshot.items().size());
     }
+
+    @Test
+    void invalidTargetTypeFailsWithRowIdentifier() {
+        jdbc.update("INSERT INTO audit_rule (tenant_id, rule_code, item_id, priority, target_type, "
+                + "class_pattern, method_pattern, collect_json, revision) "
+                + "VALUES ('', 'BAD_TYPE', 1, 10, 'method', 'com.demo.*', '*', '{}', 9)");
+
+        io.github.chad2li.audit.core.spi.AuditConfigException error = org.junit.jupiter.api.Assertions.assertThrows(
+                io.github.chad2li.audit.core.spi.AuditConfigException.class,
+                () -> new JdbcAuditConfigSource(jdbc).load());
+
+        assertTrue(error.getMessage().contains("BAD_TYPE"), error.getMessage());
+        assertTrue(error.getMessage().contains("method"), error.getMessage());
+    }
+
+    @Test
+    void invalidArgsTypePatternsFailsWithRowIdentifier() {
+        jdbc.update("INSERT INTO audit_rule (tenant_id, rule_code, item_id, priority, args_type_patterns, "
+                + "class_pattern, method_pattern, collect_json, revision) "
+                + "VALUES ('', 'BAD_ARGS', 1, 10, 'not-json', 'com.demo.*', '*', '{}', 9)");
+
+        io.github.chad2li.audit.core.spi.AuditConfigException error = org.junit.jupiter.api.Assertions.assertThrows(
+                io.github.chad2li.audit.core.spi.AuditConfigException.class,
+                () -> new JdbcAuditConfigSource(jdbc).load());
+
+        assertTrue(error.getMessage().contains("BAD_ARGS"), error.getMessage());
+    }
 }

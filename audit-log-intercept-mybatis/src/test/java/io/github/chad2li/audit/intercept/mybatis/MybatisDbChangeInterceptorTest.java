@@ -54,6 +54,11 @@ class MybatisDbChangeInterceptorTest {
         @Insert("INSERT INTO t_user(id, name, age) VALUES (#{id}, #{name}, #{age})")
         int insert(@Param("id") Long id, @Param("name") String name, @Param("age") Integer age);
 
+        @Insert("<script>INSERT INTO t_user(id, name, age) VALUES "
+                + "<foreach collection='list' item='u' separator=','>"
+                + "(#{u.id}, #{u.name}, #{u.age})</foreach></script>")
+        int insertBatch(@Param("list") List<Map<String, Object>> users);
+
         @Insert("INSERT INTO t_user(id, name, age) VALUES (#{userId}, #{userName}, #{userAge})")
         int insertNamed(@Param("userId") Long userId, @Param("userName") String userName,
                         @Param("userAge") Integer userAge);
@@ -280,6 +285,79 @@ class MybatisDbChangeInterceptorTest {
             assertTrue(changes.getSkipped().containsKey("t_user"));
         } finally {
             batchSession.close();
+        }
+    }
+
+    @Test
+    void multiRowInsertRecordsEveryRow() {
+        DbChangeScope.begin(Collections.singleton("t_user"));
+        List<Map<String, Object>> users = new ArrayList<Map<String, Object>>();
+        Map<String, Object> first = new LinkedHashMap<String, Object>();
+        first.put("id", 7L);
+        first.put("name", "王五");
+        first.put("age", 19);
+        users.add(first);
+        Map<String, Object> second = new LinkedHashMap<String, Object>();
+        second.put("id", 8L);
+        second.put("name", "赵六");
+        second.put("age", 20);
+        users.add(second);
+
+        assertEquals(2, mapper.insertBatch(users));
+        session.commit();
+
+        List<DbChanges.RowDiff> rows = DbChangeScope.drain().getTables().get("t_user");
+        assertEquals(2, rows.size());
+        assertEquals(7L, ((Number) rows.get(0).getUpdate().get("id")).longValue());
+        assertEquals("王五", rows.get(0).getUpdate().get("name"));
+        assertEquals(19, ((Number) rows.get(0).getUpdate().get("age")).intValue());
+        assertEquals(8L, ((Number) rows.get(1).getUpdate().get("id")).longValue());
+        assertEquals("赵六", rows.get(1).getUpdate().get("name"));
+        assertEquals(20, ((Number) rows.get(1).getUpdate().get("age")).intValue());
+    }
+
+    @Test
+    void batchExecutorBehindAnotherPluginProxyIsStillDetected() throws Throwable {
+        seed(1L, "alice", 20);
+        DbChangeScope.begin(Collections.singleton("t_user"));
+        final Executor batchExecutor = new org.apache.ibatis.executor.BatchExecutor(
+                factory.getConfiguration(),
+                new org.apache.ibatis.transaction.jdbc.JdbcTransaction(
+                        DriverManager.getConnection(URL, "sa", "")));
+        Executor proxy = (Executor) java.lang.reflect.Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[]{Executor.class},
+                new TargetHoldingHandler(batchExecutor));
+
+        MappedStatement statement = factory.getConfiguration()
+                .getMappedStatement(TestMapper.class.getName() + ".update");
+        Map<String, Object> parameter = new LinkedHashMap<String, Object>();
+        parameter.put("id", 1L);
+        parameter.put("name", "bob");
+        parameter.put("age", 21);
+        Invocation invocation = new Invocation(proxy,
+                Executor.class.getMethod("update", MappedStatement.class, Object.class),
+                new Object[]{statement, parameter});
+
+        new MybatisDbChangeInterceptor().intercept(invocation);
+
+        Map<String, String> skipped = DbChangeScope.drain().getSkipped();
+        assertTrue(skipped.containsKey("t_user"));
+        assertTrue(skipped.get("t_user").contains("batch"), skipped.get("t_user"));
+    }
+
+    /** 模拟 MyBatis Plugin：JDK 代理 + 持有真实 target 字段的 InvocationHandler。 */
+    private static final class TargetHoldingHandler implements java.lang.reflect.InvocationHandler {
+        private final Object target;
+
+        private TargetHoldingHandler(Object target) {
+            this.target = target;
+        }
+
+        @Override public Object invoke(Object proxy, java.lang.reflect.Method method, Object[] args) {
+            if ("update".equals(method.getName())) {
+                return 1;
+            }
+            throw new UnsupportedOperationException(method.getName());
         }
     }
 

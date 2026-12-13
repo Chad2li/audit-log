@@ -81,6 +81,27 @@ class CollectEngineTest {
     }
 
     @Test
+    void dbLogMasksUnknownColumnTypesCompletely() {
+        DbChanges changes = new DbChanges();
+        Map<String, Object> original = new LinkedHashMap<String, Object>();
+        original.put("id_card", "110101199001011234");
+        DbChanges.RowDiff row = new DbChanges.RowDiff();
+        row.setOriginal(original);
+        row.setUpdate(original);
+        changes.addRow("t_user", row);
+
+        CollectContext context = new CollectContext();
+        context.setDbChanges(changes);
+        Map<String, Object> result = engine.collect(
+                "{\"dbLog\":{\"t_user\":{\"maskColumns\":{\"id_card\":\"ID_CARD\"}}}}", context);
+
+        Map<?, ?> table = (Map<?, ?>) ((Map<?, ?>) result.get("dbLog")).get("t_user");
+        Map<?, ?> filtered = (Map<?, ?>) ((java.util.List<?>) table.get("rows")).get(0);
+        Map<?, ?> originalRow = (Map<?, ?>) filtered.get("original");
+        assertEquals("****", originalRow.get("id_card"));
+    }
+
+    @Test
     void dbLogTruncatesTableBeyondMaxRows() {
         DbChanges changes = new DbChanges();
         for (int i = 0; i < 3; i++) {

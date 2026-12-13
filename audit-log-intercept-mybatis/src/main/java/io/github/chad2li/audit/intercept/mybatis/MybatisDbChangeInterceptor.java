@@ -68,13 +68,12 @@ public class MybatisDbChangeInterceptor implements Interceptor {
             try {
                 Executor executor = (Executor) invocation.getTarget();
                 Connection connection = executor.getTransaction().getConnection();
-                originals = SqlSupport.query(connection, parsed.table, parsed.where, boundSql, parameter,
+                originals = SqlSupport.query(connection, parsed, boundSql, parameter,
                         tableConfig.getMaxRows());
                 if (originals.size() > tableConfig.getMaxRows()) {
                     truncated = true;
                     try {
-                        truncatedRowCount = SqlSupport.count(connection, parsed.table, parsed.where,
-                                boundSql, parameter);
+                        truncatedRowCount = SqlSupport.count(connection, parsed, boundSql, parameter);
                     } catch (Exception e) {
                         truncatedRowCount = originals.size();
                     }
@@ -127,24 +126,36 @@ public class MybatisDbChangeInterceptor implements Interceptor {
     }
 
     private void recordInsert(SqlSupport.ParsedSql parsed, Object parameter, BoundSql boundSql) {
-        Map<String, Object> inserted = new LinkedHashMap<String, Object>();
         List<org.apache.ibatis.mapping.ParameterMapping> mappings = boundSql.getParameterMappings();
-        if (!parsed.insertColumns.isEmpty() && parsed.insertColumns.size() == mappings.size()) {
-            for (int i = 0; i < parsed.insertColumns.size(); i++) {
-                inserted.put(parsed.insertColumns.get(i),
-                        SqlSupport.resolve(parameter, mappings.get(i).getProperty(), boundSql));
+        int columns = parsed.insertColumns.size();
+        if (parsed.insertValues && columns > 0 && !mappings.isEmpty() && mappings.size() % columns == 0) {
+            int rows = mappings.size() / columns;
+            for (int row = 0; row < rows; row++) {
+                Map<String, Object> inserted = new LinkedHashMap<String, Object>();
+                for (int column = 0; column < columns; column++) {
+                    org.apache.ibatis.mapping.ParameterMapping mapping = mappings.get(row * columns + column);
+                    inserted.put(parsed.insertColumns.get(column),
+                            SqlSupport.resolve(parameter, mapping.getProperty(), boundSql));
+                }
+                recordInsertedFields(parsed.table, inserted);
             }
-        } else {
-            for (String column : parsed.insertColumns) {
-                inserted.put(column, SqlSupport.resolve(parameter, column, boundSql));
-            }
+            return;
         }
-        if (!inserted.isEmpty()) {
-            DbChanges.RowDiff diff = new DbChanges.RowDiff();
-            diff.setOriginal(null);
-            diff.setUpdate(inserted);
-            DbChangeScope.record(parsed.table, diff);
+        Map<String, Object> inserted = new LinkedHashMap<String, Object>();
+        for (String column : parsed.insertColumns) {
+            inserted.put(column, SqlSupport.resolve(parameter, column, boundSql));
         }
+        recordInsertedFields(parsed.table, inserted);
+    }
+
+    private void recordInsertedFields(String table, Map<String, Object> inserted) {
+        if (inserted.isEmpty()) {
+            return;
+        }
+        DbChanges.RowDiff diff = new DbChanges.RowDiff();
+        diff.setOriginal(null);
+        diff.setUpdate(inserted);
+        DbChangeScope.record(table, diff);
     }
 
     private Map<String, Object> queryUpdated(Connection connection, SqlSupport.ParsedSql parsed,
@@ -203,20 +214,46 @@ public class MybatisDbChangeInterceptor implements Interceptor {
 
     private boolean isBatchExecutor(Object executor) {
         Object current = executor;
-        for (int i = 0; i < 3 && current != null; i++) {
+        for (int i = 0; i < 5 && current != null; i++) {
             if (current instanceof org.apache.ibatis.executor.BatchExecutor) {
                 return true;
             }
             if (current.getClass().getName().endsWith("BatchExecutor")) {
                 return true;
             }
-            try {
-                current = org.apache.ibatis.reflection.SystemMetaObject.forObject(current).getValue("delegate");
-            } catch (RuntimeException e) {
+            Object next = unwrap(current);
+            if (next == null || next == current) {
                 return false;
             }
+            current = next;
         }
         return false;
+    }
+
+    /** 拆开 MyBatis Plugin 生成的 JDK 代理，取出真实执行器。 */
+    private Object unwrap(Object object) {
+        if (java.lang.reflect.Proxy.isProxyClass(object.getClass())) {
+            java.lang.reflect.InvocationHandler handler =
+                    java.lang.reflect.Proxy.getInvocationHandler(object);
+            Object target = readField(handler, "target");
+            if (target != null) {
+                return target;
+            }
+            Object delegate = readField(handler, "delegate");
+            if (delegate != null) {
+                return delegate;
+            }
+            return null;
+        }
+        return readField(object, "delegate");
+    }
+
+    private Object readField(Object object, String name) {
+        try {
+            return org.apache.ibatis.reflection.SystemMetaObject.forObject(object).getValue(name);
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     @Override

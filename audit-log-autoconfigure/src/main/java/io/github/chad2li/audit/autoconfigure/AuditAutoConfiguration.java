@@ -15,9 +15,11 @@ import io.github.chad2li.audit.core.match.RuleMatcher;
 import io.github.chad2li.audit.core.model.AuditEvent;
 import io.github.chad2li.audit.core.model.AuditSubject;
 import io.github.chad2li.audit.core.snapshot.SnapshotManager;
+import io.github.chad2li.audit.core.spel.AuditFunctionRegistry;
 import io.github.chad2li.audit.core.spel.SpelSandbox;
 import io.github.chad2li.audit.core.spi.AuditCleaner;
 import io.github.chad2li.audit.core.spi.AuditCollector;
+import io.github.chad2li.audit.core.spi.AuditMetrics;
 import io.github.chad2li.audit.core.spi.AuditConfigSource;
 import io.github.chad2li.audit.core.spi.AuditContextProvider;
 import io.github.chad2li.audit.core.spi.AuditFailureHandler;
@@ -207,15 +209,21 @@ public class AuditAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
+    public SpelSandbox spelSandbox(ObjectProvider<AuditFunctionRegistry> functions) {
+        return new SpelSandbox(functions.getIfAvailable());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
     public AuditEngine auditEngine(SnapshotManager snapshots, AuditContextProvider contextProvider,
                                    ObjectProvider<DbChangeSource> dbChangeSource,
+                                   ObjectProvider<AuditMetrics> metrics, SpelSandbox sandbox,
                                    List<AuditCollector> collectors, AuditDispatcher dispatcher,
                                    AuditProperties properties) {
-        SpelSandbox sandbox = new SpelSandbox();
         return new AuditEngine(snapshots, new RuleMatcher(), sandbox,
                 new CollectEngine(sandbox, collectors), new RenderEngine(sandbox),
                 contextProvider, dbChangeSource.getIfAvailable(), dispatcher,
-                properties.getDeliveryPolicy(), null);
+                properties.getDeliveryPolicy(), metrics.getIfAvailable());
     }
 
     @Bean

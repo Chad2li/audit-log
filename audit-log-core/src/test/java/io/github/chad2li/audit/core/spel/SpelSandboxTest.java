@@ -31,6 +31,18 @@ class SpelSandboxTest {
     }
 
     @Test
+    void allowsLiteralsContainingForbiddenSubstrings() {
+        Map<String, Object> user = new HashMap<String, Object>();
+        user.put("email", "admin@corp.com");
+        Map<String, Object> vars = new HashMap<String, Object>();
+        vars.put("user", user);
+        assertEquals(Boolean.TRUE,
+                sandbox.evaluate("#user.email == 'admin@corp.com'", vars));
+        assertEquals("new york", sandbox.evaluate("'new york'", vars));
+        assertEquals("T(x)", sandbox.evaluate("'T(x)'", vars));
+    }
+
+    @Test
     void rejectsInstanceMethodCallsOnBusinessValues() {
         Map<String, Object> user = new HashMap<String, Object>();
         user.put("name", "张三");
@@ -42,7 +54,29 @@ class SpelSandboxTest {
     }
 
     @Test
-    void masksSensitiveValue() {
-        assertEquals("138****5678", sandbox.evaluate("#fn.mask('PHONE', '13812345678')", new HashMap<String, Object>()));
+    void callsOnlyRegisteredFunctions() {
+        AuditFunctionRegistry registry = new AuditFunctionRegistry();
+        registry.register("fn", new TestFunctions());
+        SpelSandbox withFunctions = new SpelSandbox(registry);
+
+        Map<String, Object> vars = new HashMap<String, Object>();
+        assertEquals(7L, withFunctions.evaluate("#fn.now()", vars));
+        assertEquals("ABC", withFunctions.evaluate("#fn.upper('abc')", vars));
+    }
+
+    @Test
+    void unregisteredFunctionNamespaceIsRejected() {
+        Map<String, Object> vars = new HashMap<String, Object>();
+        assertThrows(AuditSpelException.class, () -> sandbox.evaluate("#fn.now()", vars));
+    }
+
+    public static class TestFunctions {
+        public long now() {
+            return 7L;
+        }
+
+        public String upper(String value) {
+            return value == null ? null : value.toUpperCase();
+        }
     }
 }

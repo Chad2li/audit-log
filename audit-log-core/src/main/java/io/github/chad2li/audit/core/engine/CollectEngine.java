@@ -22,7 +22,6 @@ public class CollectEngine {
     private final SpelSandbox sandbox;
     private final Map<String, AuditCollector> collectors = new HashMap<String, AuditCollector>();
     private final ObjectMapper mapper = new ObjectMapper();
-    private final io.github.chad2li.audit.core.spel.FnFunctions fn = new io.github.chad2li.audit.core.spel.FnFunctions();
 
     public CollectEngine(SpelSandbox sandbox, List<AuditCollector> collectors) {
         this.sandbox = sandbox;
@@ -239,11 +238,26 @@ public class CollectEngine {
             }
             Object value = entry.getValue();
             if (mask instanceof Map && ((Map<?, ?>) mask).containsKey(column)) {
-                value = fn.mask(String.valueOf(((Map<?, ?>) mask).get(column)), value);
+                value = maskValue(String.valueOf(((Map<?, ?>) mask).get(column)), value);
             }
             filtered.put(column, value);
         }
         return filtered;
+    }
+
+    /**
+     * 仅 PHONE 做了保留前后段的特判；其余类型语义未定义，默认全掩码，
+     * 避免把身份证、银行卡等未知格式的前几位写进审计记录。
+     */
+    private Object maskValue(String type, Object value) {
+        if (value == null) {
+            return null;
+        }
+        String text = String.valueOf(value);
+        if ("PHONE".equalsIgnoreCase(type) && text.length() >= 7) {
+            return text.substring(0, 3) + "****" + text.substring(text.length() - 4);
+        }
+        return "****";
     }
 
     private int intValue(Object value, int defaultValue) {

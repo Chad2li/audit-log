@@ -25,6 +25,9 @@ final class SqlSupport {
     static final class ParsedSql {
         String table;
         String where;
+        int whereParamOffset;
+        int whereParamCount;
+        boolean insertValues;
         List<String> insertColumns = new ArrayList<String>();
         List<String> updateColumns = new ArrayList<String>();
     }
@@ -42,28 +45,62 @@ final class SqlSupport {
                         parsed.updateColumns.add(column.getColumnName());
                     }
                 }
+                int offset = countPlaceholders(String.valueOf(update.getJoins()));
+                if (update.getUpdateSets() != null) {
+                    for (net.sf.jsqlparser.statement.update.UpdateSet set : update.getUpdateSets()) {
+                        offset += countPlaceholders(String.valueOf(set.getExpressions()));
+                    }
+                }
+                parsed.whereParamOffset = offset;
             } else if (statement instanceof Delete) {
                 Delete delete = (Delete) statement;
                 parsed.table = delete.getTable() == null ? null : delete.getTable().getName();
                 parsed.where = delete.getWhere() == null ? null : delete.getWhere().toString();
+                parsed.whereParamOffset = countPlaceholders(String.valueOf(delete.getJoins()));
             } else if (statement instanceof Insert) {
                 Insert insert = (Insert) statement;
                 parsed.table = insert.getTable() == null ? null : insert.getTable().getName();
+                parsed.insertValues = insert.getItemsList() != null;
                 if (insert.getColumns() != null) {
                     for (Column column : insert.getColumns()) {
                         parsed.insertColumns.add(column.getColumnName());
                     }
                 }
             }
+            parsed.whereParamCount = countPlaceholders(parsed.where);
         } catch (Exception e) {
             parsed.table = null;
         }
         return parsed;
     }
 
-    static List<Map<String, Object>> query(Connection connection, String table, String where,
+    /** 统计 SQL 片段中的占位符个数，忽略单/双引号字符串字面量里的 ?。 */
+    static int countPlaceholders(String fragment) {
+        if (fragment == null) {
+            return 0;
+        }
+        int count = 0;
+        char quote = 0;
+        for (int i = 0; i < fragment.length(); i++) {
+            char c = fragment.charAt(i);
+            if (quote != 0) {
+                if (c == quote) {
+                    quote = 0;
+                }
+            } else if (c == '\'' || c == '"') {
+                quote = c;
+            } else if (c == '?') {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    static List<Map<String, Object>> query(Connection connection, ParsedSql parsed,
                                            BoundSql boundSql, Object parameter, int maxRows) {
-        String sql = "SELECT * FROM " + table + (where == null || where.trim().isEmpty() ? "" : " WHERE " + where);
+        String where = parsed.where;
+        String sql = "SELECT * FROM " + parsed.table
+                + (where == null || where.trim().isEmpty() ? "" : " WHERE " + where);
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
         int fetch = maxRows == Integer.MAX_VALUE ? Integer.MAX_VALUE : maxRows + 1;
         try {
@@ -71,7 +108,7 @@ final class SqlSupport {
             try {
                 // 让驱动在读取层限制行数，避免大结果集被整体物化到内存
                 ps.setMaxRows(fetch);
-                bindWhere(ps, boundSql, parameter, where);
+                bindWhere(ps, boundSql, parameter, parsed);
                 ResultSet rs = ps.executeQuery();
                 try {
                     while (rs.next() && rows.size() < fetch) {
@@ -89,14 +126,14 @@ final class SqlSupport {
         return rows;
     }
 
-    static int count(Connection connection, String table, String where,
-                     BoundSql boundSql, Object parameter) {
-        String sql = "SELECT COUNT(*) FROM " + table
+    static int count(Connection connection, ParsedSql parsed, BoundSql boundSql, Object parameter) {
+        String where = parsed.where;
+        String sql = "SELECT COUNT(*) FROM " + parsed.table
                 + (where == null || where.trim().isEmpty() ? "" : " WHERE " + where);
         try {
             PreparedStatement ps = connection.prepareStatement(sql);
             try {
-                bindWhere(ps, boundSql, parameter, where);
+                bindWhere(ps, boundSql, parameter, parsed);
                 ResultSet rs = ps.executeQuery();
                 try {
                     return rs.next() ? rs.getInt(1) : 0;
@@ -212,25 +249,20 @@ final class SqlSupport {
         return name != null && name.matches("[A-Za-z_][A-Za-z0-9_]*");
     }
 
-    static void bindWhere(PreparedStatement ps, BoundSql boundSql, Object parameter, String where) throws Exception {
-        int placeholders = 0;
-        if (where != null) {
-            for (int i = 0; i < where.length(); i++) {
-                if (where.charAt(i) == '?') {
-                    placeholders++;
-                }
-            }
-        }
+    static void bindWhere(PreparedStatement ps, BoundSql boundSql, Object parameter, ParsedSql parsed)
+            throws Exception {
+        int placeholders = parsed.whereParamCount;
         if (placeholders == 0) {
             return;
         }
         List<ParameterMapping> mappings = boundSql.getParameterMappings();
-        int start = mappings.size() - placeholders;
-        if (start < 0) {
-            start = 0;
+        int start = parsed.whereParamOffset;
+        if (start < 0 || start + placeholders > mappings.size()) {
+            throw new IllegalStateException("cannot locate WHERE parameters, offset=" + start
+                    + ", placeholders=" + placeholders + ", mappings=" + mappings.size());
         }
-        for (int i = start; i < mappings.size(); i++) {
-            ps.setObject(i - start + 1, resolve(parameter, mappings.get(i).getProperty(), boundSql));
+        for (int i = 0; i < placeholders; i++) {
+            ps.setObject(i + 1, resolve(parameter, mappings.get(start + i).getProperty(), boundSql));
         }
     }
 
