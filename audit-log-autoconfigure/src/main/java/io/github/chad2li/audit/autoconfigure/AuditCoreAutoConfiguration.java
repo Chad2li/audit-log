@@ -49,8 +49,8 @@ public class AuditCoreAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public DbValueComparatorRegistry dbValueComparatorRegistry() {
-        return new DbValueComparatorRegistry();
+    public DbValueComparatorRegistry dbValueComparatorRegistry(AuditProperties properties) {
+        return new DbValueComparatorRegistry(properties.getCache().getDbComparators());
     }
 
     /**
@@ -86,8 +86,9 @@ public class AuditCoreAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public SnapshotManager auditSnapshotManager(List<AuditConfigSource> sources) {
-        return new SnapshotManager(sources);
+    public SnapshotManager auditSnapshotManager(List<AuditConfigSource> sources,
+                                                AuditProperties properties) {
+        return new SnapshotManager(sources, properties.getCache().getTenantViews());
     }
 
     @Bean
@@ -139,8 +140,10 @@ public class AuditCoreAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public SpelSandbox spelSandbox(ObjectProvider<AuditFunctionRegistry> functions) {
-        return new SpelSandbox(functions.getIfAvailable());
+    public SpelSandbox spelSandbox(ObjectProvider<AuditFunctionRegistry> functions,
+                                   AuditProperties properties) {
+        return new SpelSandbox(functions.getIfAvailable(),
+                properties.getCache().getExpressions());
     }
 
     @Bean
@@ -150,7 +153,8 @@ public class AuditCoreAutoConfiguration {
                                    ObjectProvider<AuditMetrics> metrics, SpelSandbox sandbox,
                                    List<AuditCollector> collectors, AuditDispatcher dispatcher,
                                    AuditProperties properties) {
-        return new AuditEngine(snapshots, new RuleMatcher(), sandbox,
+        return new AuditEngine(snapshots,
+                new RuleMatcher(properties.getCache().getMatchCandidates()), sandbox,
                 new CollectEngine(sandbox, collectors), new RenderEngine(sandbox),
                 contextProvider, dbChangeSource.getIfAvailable(), dispatcher,
                 properties.getDeliveryPolicy(), metrics.getIfAvailable());

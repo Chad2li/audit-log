@@ -13,42 +13,57 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.regex.Pattern;
 
 public class SnapshotManager {
+    private static final int DEFAULT_TENANT_VIEW_LIMIT = 1024;
+    private static final char FIELD_SEPARATOR = '\u0001';
+    private static final String NULL_FIELD = "\u0000";
+
     private final List<AuditConfigSource> sources;
-    private final AtomicReference<AuditSnapshot> current = new AtomicReference<AuditSnapshot>(
-            new DefaultAuditSnapshot(0L, Collections.<AuditRule>emptyList(),
-                    Collections.<String, List<AuditRule>>emptyMap(), Collections.<Long, AuditItem>emptyMap()));
+    private final int tenantViewLimit;
+    private final AtomicReference<CompiledSnapshot> current =
+            new AtomicReference<CompiledSnapshot>(CompiledSnapshot.empty());
 
     public SnapshotManager(List<AuditConfigSource> sources) {
-        this.sources = new ArrayList<AuditConfigSource>(sources == null ? Collections.<AuditConfigSource>emptyList() : sources);
+        this(sources, DEFAULT_TENANT_VIEW_LIMIT);
+    }
+
+    public SnapshotManager(List<AuditConfigSource> sources, int tenantViewLimit) {
+        this.sources = new ArrayList<AuditConfigSource>(
+                sources == null ? Collections.<AuditConfigSource>emptyList() : sources);
         Collections.sort(this.sources, new Comparator<AuditConfigSource>() {
             @Override public int compare(AuditConfigSource a, AuditConfigSource b) {
                 return Integer.compare(a.order(), b.order());
             }
         });
+        this.tenantViewLimit = Math.max(0, tenantViewLimit);
         refresh();
     }
 
-    public AuditSnapshot current() {
+    public CompiledSnapshot current() {
         return current.get();
     }
 
     public void refresh() {
-        AuditSnapshot merged = merge();
-        validate(merged);
-        current.set(merged);
+        Merged merged = merge();
+        validate(merged.snapshot);
+        String contentHash = ContentHash.sha256(merged.content);
+        CompiledSnapshot existing = current.get();
+        if (existing != null && contentHash.equals(existing.contentHash())) {
+            // 内容未变：复用旧快照，候选缓存与租户视图不失效。
+            return;
+        }
+        current.set(new CompiledSnapshot(merged.snapshot, contentHash, tenantViewLimit));
     }
 
-    private AuditSnapshot merge() {
+    private Merged merge() {
         List<AuditRule> defaultRules = new ArrayList<AuditRule>();
         Map<String, List<AuditRule>> tenantRules = new LinkedHashMap<String, List<AuditRule>>();
         Map<Long, AuditItem> items = new LinkedHashMap<Long, AuditItem>();
         Map<String, AuditRule> seenDefault = new HashMap<String, AuditRule>();
         Map<String, Map<String, AuditRule>> seenTenant = new HashMap<String, Map<String, AuditRule>>();
-        long revision = 0L;
         for (AuditConfigSource source : sources) {
             AuditSnapshot snapshot;
             try {
@@ -59,7 +74,6 @@ public class SnapshotManager {
             if (snapshot == null) {
                 continue;
             }
-            revision = Math.max(revision, snapshot.revision());
             for (AuditRule rule : snapshot.defaultRules()) {
                 if (rule.getRuleCode() == null) {
                     defaultRules.add(rule);
@@ -98,7 +112,77 @@ public class SnapshotManager {
                 }
             }
         }
-        return new DefaultAuditSnapshot(revision, defaultRules, tenantRules, items);
+        AuditSnapshot merged = new DefaultAuditSnapshot(0L, defaultRules, tenantRules, items);
+        return new Merged(merged, canonicalContent(defaultRules, tenantRules, items));
+    }
+
+    /**
+     * 合并后全部行为内容的稳定表示；字段顺序固定、规则与条目排序固定，
+     * 保证同一内容得到同一 hash。
+     */
+    private String canonicalContent(List<AuditRule> defaultRules,
+                                    Map<String, List<AuditRule>> tenantRules,
+                                    Map<Long, AuditItem> items) {
+        StringBuilder sb = new StringBuilder();
+        for (AuditItem item : new TreeMap<Long, AuditItem>(items).values()) {
+            sb.append("item");
+            field(sb, item.getId());
+            field(sb, item.getTenantId());
+            field(sb, item.getItemCode());
+            field(sb, item.getModule());
+            field(sb, item.getTitleSpel());
+            field(sb, item.getContentSpel());
+            field(sb, item.getRemark());
+            field(sb, item.getPriority());
+            field(sb, item.isEnabled());
+            sb.append('\n');
+        }
+        appendRules(sb, "", defaultRules);
+        for (Map.Entry<String, List<AuditRule>> entry : new TreeMap<String, List<AuditRule>>(tenantRules).entrySet()) {
+            appendRules(sb, entry.getKey(), entry.getValue());
+        }
+        return sb.toString();
+    }
+
+    private void appendRules(StringBuilder sb, String tenant, List<AuditRule> rules) {
+        List<AuditRule> sorted = new ArrayList<AuditRule>(rules);
+        Collections.sort(sorted, new Comparator<AuditRule>() {
+            @Override public int compare(AuditRule a, AuditRule b) {
+                int code = nullSafe(a.getRuleCode()).compareTo(nullSafe(b.getRuleCode()));
+                if (code != 0) {
+                    return code;
+                }
+                return Long.compare(a.getId() == null ? 0L : a.getId(), b.getId() == null ? 0L : b.getId());
+            }
+        });
+        for (AuditRule rule : sorted) {
+            sb.append("rule");
+            field(sb, tenant);
+            field(sb, rule.getId());
+            field(sb, rule.getRuleCode());
+            field(sb, rule.getItemId());
+            field(sb, rule.getPriority());
+            field(sb, rule.getTargetType() == null ? null : rule.getTargetType().name());
+            field(sb, rule.getClassPattern());
+            field(sb, rule.getMethodPattern());
+            field(sb, rule.getAnnotationPattern());
+            field(sb, rule.getArgsTypePatterns());
+            field(sb, rule.getReturnTypePattern());
+            field(sb, rule.getExcludePattern());
+            field(sb, rule.getConditionSpelBefore());
+            field(sb, rule.getConditionSpelAfter());
+            field(sb, rule.getCollectJson());
+            field(sb, rule.isEnabled());
+            sb.append('\n');
+        }
+    }
+
+    private void field(StringBuilder sb, Object value) {
+        sb.append(value == null ? NULL_FIELD : String.valueOf(value)).append(FIELD_SEPARATOR);
+    }
+
+    private String nullSafe(String value) {
+        return value == null ? "" : value;
     }
 
     private void validate(AuditSnapshot snapshot) {
@@ -116,22 +200,16 @@ public class SnapshotManager {
             if (rule.getItemId() == null || !items.containsKey(rule.getItemId())) {
                 throw new AuditConfigException("rule " + rule.getRuleCode() + " references missing item " + rule.getItemId());
             }
-            compile(rule.getClassPattern());
-            compile(rule.getMethodPattern());
-            compile(rule.getAnnotationPattern());
-            compile(rule.getExcludePattern());
-            compile(rule.getReturnTypePattern());
-            if (rule.getArgsTypePatterns() != null) {
-                for (String pattern : rule.getArgsTypePatterns()) {
-                    compile(pattern);
-                }
-            }
         }
     }
 
-    private void compile(String glob) {
-        if (glob != null && !glob.trim().isEmpty()) {
-            Pattern.compile(io.github.chad2li.audit.core.match.RuleMatcher.toRegex(glob));
+    private static final class Merged {
+        private final AuditSnapshot snapshot;
+        private final String content;
+
+        private Merged(AuditSnapshot snapshot, String content) {
+            this.snapshot = snapshot;
+            this.content = content;
         }
     }
 }

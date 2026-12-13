@@ -18,7 +18,7 @@ import java.util.Set;
 
 public class SpelSandbox {
     private final SpelExpressionParser parser = new SpelExpressionParser();
-    private final ExpressionCache cache = new ExpressionCache();
+    private final ExpressionCache cache;
     private final Map<String, Object> functions;
     private final MethodResolver methodResolver;
 
@@ -27,9 +27,14 @@ public class SpelSandbox {
     }
 
     public SpelSandbox(AuditFunctionRegistry registry) {
+        this(registry, ExpressionCache.DEFAULT_MAX_SIZE);
+    }
+
+    public SpelSandbox(AuditFunctionRegistry registry, int expressionCacheSize) {
         this.functions = registry == null
                 ? Collections.<String, Object>emptyMap() : registry.functions();
         this.methodResolver = new WhitelistMethodResolver(functions.values());
+        this.cache = new ExpressionCache(expressionCacheSize);
     }
 
     public Object evaluate(String expression, Map<String, Object> variables) {

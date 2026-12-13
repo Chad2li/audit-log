@@ -24,12 +24,22 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  */
 public final class DbValueComparatorRegistry {
     private static final String ANY = "*";
+    public static final int DEFAULT_CACHE_MAX_SIZE = 8192;
 
     private final ConcurrentMap<String, DbValueComparator> comparators =
             new ConcurrentHashMap<String, DbValueComparator>();
-    private final ConcurrentMap<String, Optional<DbValueComparator>> cache =
-            new ConcurrentHashMap<String, Optional<DbValueComparator>>();
+    private final Map<String, Optional<DbValueComparator>> cache =
+            new LinkedHashMap<String, Optional<DbValueComparator>>(16, 0.75f, false);
+    private final int cacheMaxSize;
     private final ReadWriteLock lock = new ReentrantReadWriteLock();
+
+    public DbValueComparatorRegistry() {
+        this(DEFAULT_CACHE_MAX_SIZE);
+    }
+
+    public DbValueComparatorRegistry(int cacheMaxSize) {
+        this.cacheMaxSize = Math.max(0, cacheMaxSize);
+    }
 
     public void register(String table, String column, DbValueComparator comparator) {
         if (comparator == null) {
@@ -105,12 +115,21 @@ public final class DbValueComparatorRegistry {
         String cacheKey = normalizedTable + '\u0000' + normalizedColumn;
         lock.readLock().lock();
         try {
-            Optional<DbValueComparator> cached = cache.get(cacheKey);
-            if (cached == null) {
-                cached = Optional.ofNullable(resolve(normalizedTable, normalizedColumn));
-                cache.put(cacheKey, cached);
+            synchronized (cache) {
+                Optional<DbValueComparator> cached = cache.get(cacheKey);
+                if (cached == null) {
+                    cached = Optional.ofNullable(resolve(normalizedTable, normalizedColumn));
+                    if (cacheMaxSize > 0) {
+                        cache.put(cacheKey, cached);
+                        if (cache.size() > cacheMaxSize) {
+                            java.util.Iterator<String> eldest = cache.keySet().iterator();
+                            eldest.next();
+                            eldest.remove();
+                        }
+                    }
+                }
+                return cached.orElse(null);
             }
-            return cached.orElse(null);
         } finally {
             lock.readLock().unlock();
         }

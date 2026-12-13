@@ -19,9 +19,6 @@ public class AuditMethodInterceptor implements MethodInterceptor {
         final Class<?> targetClass = invocation.getThis() == null
                 ? invocation.getMethod().getDeclaringClass() : AopUtils.getTargetClass(invocation.getThis());
         final MethodInfo methodInfo = MethodInfo.of(targetClass, invocation.getMethod());
-        if (!delegate.supports(methodInfo)) {
-            return invocation.proceed();
-        }
         return delegate.intercept(new AuditInvocation() {
             @Override public MethodInfo method() { return methodInfo; }
             @Override public Object[] args() { return invocation.getArguments(); }

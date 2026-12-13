@@ -6,6 +6,7 @@ import io.github.chad2li.audit.core.spi.AuditSnapshot;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 class AnnotationAuditConfigSourceTest {
@@ -24,6 +25,36 @@ class AnnotationAuditConfigSourceTest {
 
         @AuditLog(itemCode = "BY_NAME")
         public void update(String name) { }
+    }
+
+    static class VariantService {
+        @AuditLog(itemCode = "USER_UPDATE", module = "用户中心", title = "#collect.name + '变更'",
+                content = "#collect.name", collect = "{\"name\":\"#args[0]\"}",
+                conditionBefore = "#args[0] != null", itemPriority = 5, priority = 10)
+        public void update(String name) { }
+    }
+
+    @Test
+    void revisionsAreStableForUnchangedAnnotations() {
+        AnnotationAuditConfigSource source = new AnnotationAuditConfigSource(new UserService());
+        AuditSnapshot first = source.load();
+        AuditSnapshot second = source.load();
+
+        assertEquals(first.revision(), second.revision());
+        assertEquals(first.items().values().iterator().next().getRevision(),
+                second.items().values().iterator().next().getRevision());
+        assertEquals(first.defaultRules().get(0).getRevision(),
+                second.defaultRules().get(0).getRevision());
+    }
+
+    @Test
+    void revisionChangesWhenAnyBehaviorFieldChanges() {
+        AuditSnapshot base = new AnnotationAuditConfigSource(new UserService()).load();
+        AuditSnapshot variant = new AnnotationAuditConfigSource(new VariantService()).load();
+
+        assertNotEquals(base.revision(), variant.revision());
+        assertNotEquals(base.items().values().iterator().next().getRevision(),
+                variant.items().values().iterator().next().getRevision());
     }
 
     @Test

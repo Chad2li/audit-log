@@ -2,28 +2,56 @@ package io.github.chad2li.audit.core.spel;
 
 import org.springframework.expression.Expression;
 
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
+/**
+ * 有界 LRU 表达式缓存。超过上限按插入顺序淘汰；快照切换时整体清空。
+ */
 public class ExpressionCache {
-    private final ConcurrentMap<String, Expression> cache = new ConcurrentHashMap<String, Expression>();
+    public static final int DEFAULT_MAX_SIZE = 4096;
+
+    private final int maxSize;
+    private final Map<String, Expression> cache;
+
+    public ExpressionCache() {
+        this(DEFAULT_MAX_SIZE);
+    }
+
+    public ExpressionCache(int maxSize) {
+        this.maxSize = Math.max(0, maxSize);
+        this.cache = new LinkedHashMap<String, Expression>(16, 0.75f, false);
+    }
 
     public Expression get(String expression, ExpressionFactory factory) {
-        Expression cached = cache.get(expression);
-        if (cached != null) {
-            return cached;
+        if (maxSize == 0) {
+            return factory.create(expression);
         }
-        Expression created = factory.create(expression);
-        Expression previous = cache.putIfAbsent(expression, created);
-        return previous == null ? created : previous;
+        synchronized (cache) {
+            Expression cached = cache.get(expression);
+            if (cached != null) {
+                return cached;
+            }
+            Expression created = factory.create(expression);
+            cache.put(expression, created);
+            while (cache.size() > maxSize) {
+                Object eldest = cache.keySet().iterator().next();
+                cache.remove(eldest);
+            }
+            return created;
+        }
     }
 
     public int size() {
-        return cache.size();
+        synchronized (cache) {
+            return cache.size();
+        }
     }
 
     public void clear() {
-        cache.clear();
+        synchronized (cache) {
+            cache.clear();
+        }
     }
 
     public interface ExpressionFactory {
