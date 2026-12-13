@@ -110,23 +110,29 @@ public class AuditCoreAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public AuditFailureHandler auditFailureHandler(AuditProperties properties) {
+    public AuditFailureHandler auditFailureHandler(AuditProperties properties,
+                                                   ObjectProvider<AuditMetrics> metrics) {
         String path = properties.getDeadLetter().getPath();
         if (path == null || path.trim().isEmpty()) {
             path = "audit-dead-letter.log";
         }
-        return new DeadLetterHandler(new File(path));
+        return new DeadLetterHandler(new File(path),
+                properties.getDeadLetter().getMaxBytes(),
+                properties.getDeadLetter().getMaxBackups(),
+                metrics.getIfAvailable());
     }
 
     @Bean
     @ConditionalOnMissingBean
     public AuditDispatcher auditDispatcher(AuditStore store, AuditFailureHandler failureHandler,
-                                           AuditProperties properties) {
+                                           AuditProperties properties,
+                                           ObjectProvider<AuditMetrics> metrics) {
         if (!properties.isAsync()) {
-            return new DirectAuditDispatcher(store, failureHandler);
+            return new DirectAuditDispatcher(store, failureHandler, 0, metrics.getIfAvailable());
         }
         return new AsyncAuditDispatcher(properties.getQueueCapacity(), properties.getBatchSize(),
-                store, failureHandler, properties.getOverflowPolicy());
+                store, failureHandler, properties.getOverflowPolicy(),
+                properties.getQueueOfferTimeoutMillis(), metrics.getIfAvailable());
     }
 
     @Bean

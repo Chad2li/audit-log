@@ -2,6 +2,7 @@ package io.github.chad2li.audit.core.dispatch;
 
 import io.github.chad2li.audit.core.model.AuditEvent;
 import io.github.chad2li.audit.core.spi.AuditFailureHandler;
+import io.github.chad2li.audit.core.spi.AuditMetrics;
 import io.github.chad2li.audit.core.spi.AuditStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,27 +18,34 @@ public class DirectAuditDispatcher implements AuditDispatcher {
     private final AuditFailureHandler failureHandler;
     private final int retainLimit;
     private final List<AuditEvent> events;
+    private final AuditMetrics metrics;
 
     public DirectAuditDispatcher(AuditStore store) {
-        this(store, null, 0);
+        this(store, null, 0, null);
     }
 
     /**
      * @param retainLimit 最多在内存中保留的事件数，0 表示不保留（生产路径默认）
      */
     public DirectAuditDispatcher(AuditStore store, int retainLimit) {
-        this(store, null, retainLimit);
+        this(store, null, retainLimit, null);
     }
 
     public DirectAuditDispatcher(AuditStore store, AuditFailureHandler failureHandler) {
-        this(store, failureHandler, 0);
+        this(store, failureHandler, 0, null);
     }
 
     public DirectAuditDispatcher(AuditStore store, AuditFailureHandler failureHandler, int retainLimit) {
+        this(store, failureHandler, retainLimit, null);
+    }
+
+    public DirectAuditDispatcher(AuditStore store, AuditFailureHandler failureHandler, int retainLimit,
+                                 AuditMetrics metrics) {
         this.store = store;
         this.failureHandler = failureHandler;
         this.retainLimit = Math.max(0, retainLimit);
         this.events = this.retainLimit == 0 ? null : new ArrayList<AuditEvent>(this.retainLimit);
+        this.metrics = metrics;
     }
 
     @Override
@@ -50,10 +58,20 @@ public class DirectAuditDispatcher implements AuditDispatcher {
         if (store == null) {
             return;
         }
+        long start = System.currentTimeMillis();
         try {
             store.write(Collections.singletonList(event));
+            recordWrite(start);
         } catch (RuntimeException e) {
+            recordWrite(start);
             routeToFailureHandler(event, e);
+        }
+    }
+
+    private void recordWrite(long start) {
+        if (metrics != null) {
+            metrics.record("audit.store.write.millis", System.currentTimeMillis() - start,
+                    Collections.singletonMap("storage", store.getClass().getSimpleName()));
         }
     }
 

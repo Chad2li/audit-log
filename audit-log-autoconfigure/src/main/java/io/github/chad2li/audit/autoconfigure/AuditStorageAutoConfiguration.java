@@ -166,8 +166,10 @@ public class AuditStorageAutoConfiguration {
     static class JdbcStorageProviderConfiguration {
         @Bean
         AuditStorageProvider jdbcStorageProvider(ObjectProvider<JdbcTemplate> jdbc,
+                                                 ObjectProvider<org.springframework.transaction.PlatformTransactionManager> txManager,
                                                  AuditProperties properties) {
-            return new JdbcStorageProvider(jdbc.getIfAvailable(), properties.getRetention().getDays());
+            return new JdbcStorageProvider(jdbc.getIfAvailable(), txManager.getIfAvailable(),
+                    properties.getRetention().getDays());
         }
     }
 
@@ -189,14 +191,16 @@ public class AuditStorageAutoConfiguration {
         private final AuditCleaner cleaner;
         private final String unavailableReason;
 
-        JdbcStorageProvider(JdbcTemplate jdbc, int retentionDays) {
+        JdbcStorageProvider(JdbcTemplate jdbc,
+                            org.springframework.transaction.PlatformTransactionManager transactionManager,
+                            int retentionDays) {
             if (jdbc == null) {
                 this.store = null;
                 this.cleaner = null;
                 this.unavailableReason = "audit-log-storage-db is on the classpath but no JdbcTemplate bean exists; "
                         + "add spring-boot-starter-jdbc.";
             } else {
-                this.store = new JdbcAuditStore(jdbc);
+                this.store = new JdbcAuditStore(jdbc, transactionManager);
                 this.cleaner = new JdbcAuditCleaner(jdbc, retentionDays);
                 this.unavailableReason = null;
             }
