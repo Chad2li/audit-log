@@ -114,6 +114,7 @@ audit:
 - 同一应用只应引入 es7 或 es8 之一；同时引入会因存在多个 `EsAuditClient` 启动失败。
 - 引入本模块后 `audit.es.*` 优先于 `spring.elasticsearch.*`；如需沿用 Boot 的连接配置，请自行定义 `RestHighLevelClient`（7.x）或 `RestClient` / `ElasticsearchClient`（8.x）Bean 覆盖。
 - 存储由依赖与 Bean 唯一决定：业务自定义 `AuditStore` Bean 或恰好一个存储实现模块；候选为 0 个或多于 1 个时启动失败，不再静默回退 JDBC。
+- 已声明的实现缺少前置 Bean 时同样失败，不回退：`storage-db` 无 `JdbcTemplate`、es7/es8 无 `EsAuditClient`、`audit.config.db-enabled=true` 但未引入 `config-db`。
 - 清理器：业务自定义 `AuditCleaner` Bean 优先；否则使用所选存储实现提供的清理器；业务自定义存储且未提供清理器时不注册清理 Bean。
 
 ## 多列联合比较（加密随机盐/IV 等）

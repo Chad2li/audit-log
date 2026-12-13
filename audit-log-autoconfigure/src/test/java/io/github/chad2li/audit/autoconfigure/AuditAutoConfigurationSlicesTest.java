@@ -3,19 +3,15 @@ package io.github.chad2li.audit.autoconfigure;
 import io.github.chad2li.audit.core.spi.AuditStore;
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.Advisor;
-import org.springframework.beans.BeansException;
 import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.core.env.MapPropertySource;
 
-import java.util.HashMap;
-import java.util.Map;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AuditAutoConfigurationSlicesTest {
@@ -51,25 +47,40 @@ class AuditAutoConfigurationSlicesTest {
 
     @Test
     void dbConfigEnabledWithoutJdbcTemplateFails() {
-        Map<String, Object> props = new HashMap<String, Object>();
-        props.put("audit.enabled", "true");
-        props.put("audit.base-packages", "io.github.chad2li.audit.testfixture");
-        props.put("audit.config.db-enabled", "true");
-        AnnotationConfigApplicationContext ctx = new AnnotationConfigApplicationContext();
-        ctx.getEnvironment().getPropertySources().addFirst(new MapPropertySource("db-config", props));
-        ctx.registerBean("customStore", AuditStore.class, () -> STORE);
-        ctx.register(AuditCoreAutoConfiguration.class, AuditStorageAutoConfiguration.class,
-                AuditJdbcConfigAutoConfiguration.class);
-        BeansException ex = assertThrows(BeansException.class, ctx::refresh);
-        String message = NestedExceptionUtils.getMostSpecificCause(ex).getMessage();
-        assertTrue(message.contains("JdbcTemplate"), message);
-        ctx.close();
+        AuditStoreSelectionTest.runner("io.github.chad2li.audit.storage.db", "io.github.chad2li.audit.storage.es")
+                .withBean("customStore", AuditStore.class, () -> STORE)
+                .withPropertyValues("audit.config.db-enabled=true")
+                .run(ctx -> {
+                    assertNotNull(ctx.getStartupFailure());
+                    String message = NestedExceptionUtils.getMostSpecificCause(
+                            ctx.getStartupFailure()).getMessage();
+                    assertTrue(message.contains("JdbcTemplate"), message);
+                });
+    }
+
+    @Test
+    void dbConfigEnabledWithoutModuleFails() {
+        new ApplicationContextRunner()
+                .withClassLoader(new FilteredClassLoader("io.github.chad2li.audit.storage.db",
+                        "io.github.chad2li.audit.storage.es", "io.github.chad2li.audit.config.db"))
+                .withUserConfiguration(AuditCoreAutoConfiguration.class,
+                        AuditStorageAutoConfiguration.class, AuditJdbcConfigAutoConfiguration.class)
+                .withPropertyValues("audit.base-packages=io.github.chad2li.audit.testfixture",
+                        "audit.config.db-enabled=true")
+                .withBean("customStore", AuditStore.class, () -> STORE)
+                .run(ctx -> {
+                    assertNotNull(ctx.getStartupFailure());
+                    String message = NestedExceptionUtils.getMostSpecificCause(
+                            ctx.getStartupFailure()).getMessage();
+                    assertTrue(message.contains("audit-log-config-db"), message);
+                });
     }
 
     @Test
     void mybatisClassesAbsentSkipsMybatisConfiguration() {
         new ApplicationContextRunner()
-                .withClassLoader(new FilteredClassLoader("org.apache.ibatis"))
+                .withClassLoader(new FilteredClassLoader("org.apache.ibatis",
+                        "io.github.chad2li.audit.storage.db", "io.github.chad2li.audit.storage.es"))
                 .withUserConfiguration(AuditCoreAutoConfiguration.class,
                         AuditStorageAutoConfiguration.class, AuditMybatisAutoConfiguration.class)
                 .withBean("customStore", AuditStore.class, () -> STORE)
