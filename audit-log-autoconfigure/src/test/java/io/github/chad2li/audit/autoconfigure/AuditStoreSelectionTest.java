@@ -8,6 +8,8 @@ import io.github.chad2li.audit.storage.es.EsAuditStore;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.BeansException;
+import org.springframework.boot.test.context.FilteredClassLoader;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.core.env.MapPropertySource;
@@ -19,6 +21,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -49,6 +52,22 @@ class AuditStoreSelectionTest {
         return ctx;
     }
 
+    static ApplicationContextRunner runner(String... hiddenClassPrefixes) {
+        ApplicationContextRunner runner = new ApplicationContextRunner()
+                .withUserConfiguration(AuditCoreAutoConfiguration.class, AuditAdvisorAutoConfiguration.class,
+                        AuditAnnotationAutoConfiguration.class, AuditJdbcConfigAutoConfiguration.class,
+                        AuditMybatisAutoConfiguration.class, AuditStorageAutoConfiguration.class)
+                .withPropertyValues(
+                        "audit.enabled=true",
+                        "audit.base-packages=io.github.chad2li.audit.testfixture",
+                        "audit.async=false",
+                        "audit.dead-letter.path=target/test-dead-letter.log");
+        if (hiddenClassPrefixes.length > 0) {
+            runner = runner.withClassLoader(new FilteredClassLoader(hiddenClassPrefixes));
+        }
+        return runner;
+    }
+
     static JdbcTemplate h2Jdbc(String name) {
         JdbcDataSource dataSource = new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:" + name + ";DB_CLOSE_DELAY=-1");
@@ -76,14 +95,9 @@ class AuditStoreSelectionTest {
 
     @Test
     void esClientSelectsEsStore() {
-        AnnotationConfigApplicationContext ctx = context();
-        ctx.registerBean("fakeEsClient", EsAuditClient.class, FakeEsAuditClient::new);
-        ctx.refresh();
-        try {
-            assertInstanceOf(EsAuditStore.class, ctx.getBean(AuditStore.class));
-        } finally {
-            ctx.close();
-        }
+        runner("io.github.chad2li.audit.storage.db")
+                .withBean("fakeEsClient", EsAuditClient.class, FakeEsAuditClient::new)
+                .run(ctx -> assertInstanceOf(EsAuditStore.class, ctx.getBean(AuditStore.class)));
     }
 
     @Test
@@ -110,14 +124,32 @@ class AuditStoreSelectionTest {
     @Test
     void businessStoreIsUsedAlone() {
         AuditStore custom = events -> { };
-        AnnotationConfigApplicationContext ctx = context();
-        ctx.registerBean("customStore", AuditStore.class, () -> custom);
-        ctx.refresh();
-        try {
-            assertSame(custom, ctx.getBean(AuditStore.class));
-        } finally {
-            ctx.close();
-        }
+        runner("io.github.chad2li.audit.storage.db", "io.github.chad2li.audit.storage.es")
+                .withBean("customStore", AuditStore.class, () -> custom)
+                .run(ctx -> assertSame(custom, ctx.getBean(AuditStore.class)));
+    }
+
+    @Test
+    void businessPrimaryStoreIsNotAmbiguous() {
+        AuditStore custom = events -> { };
+        runner("io.github.chad2li.audit.storage.db", "io.github.chad2li.audit.storage.es")
+                .withBean("customStore", AuditStore.class, () -> custom,
+                        beanDefinition -> beanDefinition.setPrimary(true))
+                .run(ctx -> assertSame(custom, ctx.getBean(AuditStore.class)));
+    }
+
+    @Test
+    void declaredDbWithoutJdbcTemplateFailsEvenWithBusinessStore() {
+        AuditStore custom = events -> { };
+        runner()
+                .withBean("customStore", AuditStore.class, () -> custom)
+                .run(ctx -> {
+                    assertNotNull(ctx.getStartupFailure());
+                    String message = NestedExceptionUtils.getMostSpecificCause(
+                            ctx.getStartupFailure()).getMessage();
+                    assertTrue(message.contains("incomplete"), message);
+                    assertTrue(message.contains("JdbcTemplate"), message);
+                });
     }
 
     @Test

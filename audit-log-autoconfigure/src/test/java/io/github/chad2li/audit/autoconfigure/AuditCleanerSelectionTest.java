@@ -36,14 +36,9 @@ class AuditCleanerSelectionTest {
 
     @Test
     void esClientSelectsEsCleaner() {
-        AnnotationConfigApplicationContext ctx = AuditStoreSelectionTest.context();
-        ctx.registerBean("fakeEsClient", EsAuditClient.class, AuditStoreSelectionTest.FakeEsAuditClient::new);
-        ctx.refresh();
-        try {
-            assertInstanceOf(EsAuditCleaner.class, ctx.getBean(AuditCleaner.class));
-        } finally {
-            ctx.close();
-        }
+        AuditStoreSelectionTest.runner("io.github.chad2li.audit.storage.db")
+                .withBean("fakeEsClient", EsAuditClient.class, AuditStoreSelectionTest.FakeEsAuditClient::new)
+                .run(ctx -> assertInstanceOf(EsAuditCleaner.class, ctx.getBean(AuditCleaner.class)));
     }
 
     @Test
@@ -63,13 +58,8 @@ class AuditCleanerSelectionTest {
     @Test
     void businessStoreWithoutCleanerHasNoCleanerBean() {
         AuditStore custom = events -> { };
-        AnnotationConfigApplicationContext ctx = AuditStoreSelectionTest.context();
-        ctx.registerBean("customStore", AuditStore.class, () -> custom);
-        ctx.refresh();
-        try {
-            assertNull(ctx.getBeanProvider(AuditCleaner.class).getIfAvailable());
-        } finally {
-            ctx.close();
-        }
+        AuditStoreSelectionTest.runner("io.github.chad2li.audit.storage.db", "io.github.chad2li.audit.storage.es")
+                .withBean("customStore", AuditStore.class, () -> custom)
+                .run(ctx -> assertNull(ctx.getBeanProvider(AuditCleaner.class).getIfAvailable()));
     }
 }
