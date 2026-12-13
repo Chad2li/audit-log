@@ -9,7 +9,7 @@
   <dependencies>
     <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-core</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-config-annotation</artifactId><version>${project.version}</version></dependency>
-    <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-config-db</artifactId><version>${project.version}</version></dependency>
+    <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-config-db</artifactId><version>${project.version}</version><optional>true</optional></dependency>
     <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-storage-db</artifactId><version>${project.version}</version><optional>true</optional></dependency>
     <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-storage-es</artifactId><version>${project.version}</version><optional>true</optional></dependency>
     <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-intercept-mybatis</artifactId><version>${project.version}</version><optional>true</optional></dependency>
@@ -19,6 +19,8 @@
     <dependency><groupId>org.springframework</groupId><artifactId>spring-jdbc</artifactId></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-autoconfigure</artifactId><scope>provided</scope></dependency>
     <dependency><groupId>org.slf4j</groupId><artifactId>slf4j-api</artifactId></dependency>
+    <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-test</artifactId><version>${spring.boot2.version}</version><scope>test</scope></dependency>
+    <dependency><groupId>org.assertj</groupId><artifactId>assertj-core</artifactId><version>3.22.0</version><scope>test</scope></dependency>
     <dependency><groupId>com.h2database</groupId><artifactId>h2</artifactId><scope>test</scope></dependency>
     <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><scope>test</scope></dependency>
   </dependencies>

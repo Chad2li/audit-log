@@ -43,7 +43,9 @@ class AuditStoreSelectionTest {
         props.put("audit.dead-letter.path", "target/test-dead-letter.log");
         AnnotationConfigApplicationContext ctx = new AnnotationConfigApplicationContext();
         ctx.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", props));
-        ctx.register(AuditAutoConfiguration.class, AuditStorageAutoConfiguration.class);
+        ctx.register(AuditCoreAutoConfiguration.class, AuditAdvisorAutoConfiguration.class,
+                AuditAnnotationAutoConfiguration.class, AuditJdbcConfigAutoConfiguration.class,
+                AuditMybatisAutoConfiguration.class, AuditStorageAutoConfiguration.class);
         return ctx;
     }
 

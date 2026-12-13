@@ -8,6 +8,7 @@
   <url>https://github.com/chad2li/audit-log</url>
   <dependencies>
     <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-autoconfigure</artifactId><version>${project.version}</version></dependency>
+    <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-config-annotation</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-autoconfigure</artifactId></dependency>
   </dependencies>
 </project>
