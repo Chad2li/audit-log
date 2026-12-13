@@ -122,7 +122,7 @@ public class AuditCoreAutoConfiguration {
     public AuditDispatcher auditDispatcher(AuditStore store, AuditFailureHandler failureHandler,
                                            AuditProperties properties) {
         if (!properties.isAsync()) {
-            return new DirectAuditDispatcher(store);
+            return new DirectAuditDispatcher(store, failureHandler);
         }
         return new AsyncAuditDispatcher(properties.getQueueCapacity(), properties.getBatchSize(),
                 store, failureHandler, properties.getOverflowPolicy());

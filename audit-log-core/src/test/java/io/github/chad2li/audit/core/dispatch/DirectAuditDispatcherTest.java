@@ -8,6 +8,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -37,5 +38,29 @@ class DirectAuditDispatcherTest {
         dispatcher.dispatch(third);
 
         assertEquals(Arrays.asList(first, second), dispatcher.events());
+    }
+
+    @Test
+    void storeFailureGoesToFailureHandler() {
+        List<AuditEvent> failed = new ArrayList<AuditEvent>();
+        List<Throwable> errors = new ArrayList<Throwable>();
+        DirectAuditDispatcher dispatcher = new DirectAuditDispatcher(
+                events -> { throw new IllegalStateException("db down"); },
+                (event, error) -> { failed.add(event); errors.add(error); });
+        AuditEvent event = new AuditEvent();
+
+        assertDoesNotThrow(() -> dispatcher.dispatch(event));
+
+        assertEquals(Collections.singletonList(event), failed);
+        assertEquals("db down", errors.get(0).getMessage());
+    }
+
+    @Test
+    void failureHandlerExceptionDoesNotEscape() {
+        DirectAuditDispatcher dispatcher = new DirectAuditDispatcher(
+                events -> { throw new IllegalStateException("db down"); },
+                (event, error) -> { throw new IllegalStateException("dead letter down"); });
+
+        assertDoesNotThrow(() -> dispatcher.dispatch(new AuditEvent()));
     }
 }
