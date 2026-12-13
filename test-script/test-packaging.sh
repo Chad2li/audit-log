@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 MODULES="audit-log-autoconfigure,audit-log-spring-boot-starter,audit-log-spring-boot3-starter"
-mvn -o -q -pl "$MODULES" -am package -DskipTests -Dmaven.javadoc.skip=true
+mvn -o -q -pl "$MODULES" -am clean package -DskipTests -Dmaven.javadoc.skip=true
 
 AUTOCONFIG_JAR=$(ls -t audit-log-autoconfigure/target/audit-log-autoconfigure-*.jar \
   | grep -Ev 'sources|javadoc' | head -1)
@@ -28,8 +28,8 @@ done
 for starter in audit-log-spring-boot-starter audit-log-spring-boot3-starter; do
   JAR=$(ls -t "$starter"/target/"$starter"-*.jar | grep -Ev 'sources|javadoc' | head -1)
   JAR_LIST=$(unzip -l "$JAR")
-  if printf '%s' "$JAR_LIST" | grep -q "AuditAutoConfiguration"; then
-    echo "ERROR: $JAR still carries legacy AuditAutoConfiguration registration" >&2
+  if printf '%s' "$JAR_LIST" | grep -Eq 'META-INF/spring\.factories|AutoConfiguration\.imports'; then
+    echo "ERROR: $JAR carries its own auto-configuration registration; it must live in audit-log-autoconfigure" >&2
     exit 1
   fi
   if printf '%s' "$JAR_LIST" | grep -Eq "storage/(db|es)"; then
