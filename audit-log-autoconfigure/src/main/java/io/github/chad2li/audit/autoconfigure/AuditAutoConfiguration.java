@@ -12,12 +12,10 @@ import io.github.chad2li.audit.core.engine.AuditEngine;
 import io.github.chad2li.audit.core.engine.CollectEngine;
 import io.github.chad2li.audit.core.engine.RenderEngine;
 import io.github.chad2li.audit.core.match.RuleMatcher;
-import io.github.chad2li.audit.core.model.AuditEvent;
 import io.github.chad2li.audit.core.model.AuditSubject;
 import io.github.chad2li.audit.core.snapshot.SnapshotManager;
 import io.github.chad2li.audit.core.spel.AuditFunctionRegistry;
 import io.github.chad2li.audit.core.spel.SpelSandbox;
-import io.github.chad2li.audit.core.spi.AuditCleaner;
 import io.github.chad2li.audit.core.spi.AuditCollector;
 import io.github.chad2li.audit.core.spi.AuditMetrics;
 import io.github.chad2li.audit.core.spi.AuditConfigSource;
@@ -30,12 +28,6 @@ import io.github.chad2li.audit.core.spi.DbValueComparator;
 import io.github.chad2li.audit.core.spi.DbValueComparatorRegistry;
 import io.github.chad2li.audit.intercept.mybatis.MybatisDbChangeInterceptor;
 import io.github.chad2li.audit.intercept.mybatis.MybatisDbChangeSource;
-import io.github.chad2li.audit.storage.db.JdbcAuditCleaner;
-import io.github.chad2li.audit.storage.db.JdbcAuditStore;
-import io.github.chad2li.audit.storage.es.EsAuditCleaner;
-import io.github.chad2li.audit.storage.es.EsAuditClient;
-import io.github.chad2li.audit.storage.es.EsAuditProperties;
-import io.github.chad2li.audit.storage.es.EsAuditStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.aop.Advisor;
@@ -59,7 +51,7 @@ import java.util.Set;
 
 @Configuration
 @EnableAspectJAutoProxy(proxyTargetClass = true)
-@EnableConfigurationProperties({AuditProperties.class, EsAuditProperties.class})
+@EnableConfigurationProperties(AuditProperties.class)
 @ConditionalOnProperty(prefix = "audit", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class AuditAutoConfiguration {
     private static final Logger log = LoggerFactory.getLogger(AuditAutoConfiguration.class);
@@ -150,41 +142,6 @@ public class AuditAutoConfiguration {
             path = "audit-dead-letter.log";
         }
         return new DeadLetterHandler(new File(path));
-    }
-
-    @Bean
-    @ConditionalOnMissingBean
-    public AuditStore auditStore(ObjectProvider<EsAuditClient> esClient,
-                                 ObjectProvider<JdbcTemplate> jdbcTemplate,
-                                 EsAuditProperties esProperties) {
-        EsAuditClient es = esClient.getIfAvailable();
-        if (es != null) {
-            return new EsAuditStore(es, esProperties);
-        }
-        JdbcTemplate jdbc = jdbcTemplate.getIfAvailable();
-        if (jdbc != null) {
-            return new JdbcAuditStore(jdbc);
-        }
-        return new AuditStore() {
-            @Override public void write(List<AuditEvent> events) {
-                log.warn("no JdbcTemplate or EsAuditClient available, dropped {} audit events",
-                        events == null ? 0 : events.size());
-            }
-        };
-    }
-
-    @Bean
-    @ConditionalOnMissingBean
-    public AuditCleaner auditCleaner(ObjectProvider<EsAuditClient> esClient,
-                                     ObjectProvider<JdbcTemplate> jdbcTemplate,
-                                     AuditProperties properties,
-                                     EsAuditProperties esProperties) {
-        EsAuditClient es = esClient.getIfAvailable();
-        if (es != null) {
-            return new EsAuditCleaner(es, esProperties, properties.getRetention().getDays());
-        }
-        JdbcTemplate jdbc = jdbcTemplate.getIfAvailable();
-        return jdbc == null ? null : new JdbcAuditCleaner(jdbc, properties.getRetention().getDays());
     }
 
     @Bean

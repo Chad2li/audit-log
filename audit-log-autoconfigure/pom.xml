@@ -10,8 +10,8 @@
     <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-core</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-config-annotation</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-config-db</artifactId><version>${project.version}</version></dependency>
-    <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-storage-db</artifactId><version>${project.version}</version></dependency>
-    <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-storage-es</artifactId><version>${project.version}</version></dependency>
+    <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-storage-db</artifactId><version>${project.version}</version><optional>true</optional></dependency>
+    <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-storage-es</artifactId><version>${project.version}</version><optional>true</optional></dependency>
     <dependency><groupId>io.github.chad2li</groupId><artifactId>audit-log-intercept-mybatis</artifactId><version>${project.version}</version><optional>true</optional></dependency>
     <dependency><groupId>org.springframework</groupId><artifactId>spring-context</artifactId></dependency>
     <dependency><groupId>org.springframework</groupId><artifactId>spring-aop</artifactId></dependency>

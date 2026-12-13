@@ -23,6 +23,8 @@ class AuditFunctionRegistryWiringTest {
         AuditFunctionRegistry registry = new AuditFunctionRegistry()
                 .register("fn", new DemoFunctions());
         ctx.registerBean("auditFunctions", AuditFunctionRegistry.class, () -> registry);
+        ctx.registerBean("jdbc", org.springframework.jdbc.core.JdbcTemplate.class,
+                () -> AuditStoreSelectionTest.h2Jdbc("functions_wiring"));
         ctx.refresh();
         try {
             SpelSandbox sandbox = ctx.getBean(SpelSandbox.class);
