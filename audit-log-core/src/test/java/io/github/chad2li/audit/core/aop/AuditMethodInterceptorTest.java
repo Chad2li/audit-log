@@ -3,6 +3,7 @@ package io.github.chad2li.audit.core.aop;
 import io.github.chad2li.audit.core.dispatch.AuditDispatcher;
 import io.github.chad2li.audit.core.dispatch.DeliveryPolicy;
 import io.github.chad2li.audit.core.engine.AuditEngine;
+import io.github.chad2li.audit.core.engine.AuditEventPublisher;
 import io.github.chad2li.audit.core.engine.CollectEngine;
 import io.github.chad2li.audit.core.engine.RenderEngine;
 import io.github.chad2li.audit.core.match.RuleMatcher;
@@ -12,10 +13,10 @@ import io.github.chad2li.audit.core.model.AuditRule;
 import io.github.chad2li.audit.core.model.AuditSubject;
 import io.github.chad2li.audit.core.snapshot.DefaultAuditSnapshot;
 import io.github.chad2li.audit.core.snapshot.SnapshotManager;
+import io.github.chad2li.audit.core.spel.SpelSandbox;
 import io.github.chad2li.audit.core.spi.AuditConfigSource;
 import io.github.chad2li.audit.core.spi.AuditContextProvider;
 import io.github.chad2li.audit.core.spi.AuditSnapshot;
-import io.github.chad2li.audit.core.spel.SpelSandbox;
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.framework.ProxyFactory;
 
@@ -39,7 +40,8 @@ class AuditMethodInterceptorTest {
         item.setId(1L); item.setItemCode("UPDATE"); item.setModule("用户"); item.setPriority(1);
         AuditRule rule = new AuditRule();
         rule.setId(1L); rule.setRuleCode("R1"); rule.setItemId(1L); rule.setPriority(1);
-        rule.setClassPattern("*UserServiceImpl"); rule.setMethodPattern("update*");
+        rule.setTargetType(AuditRule.TargetType.METHOD);
+        rule.setConditionJson("{\"classPattern\":\"*UserServiceImpl\",\"methodPattern\":\"update*\"}");
         Map<Long, AuditItem> items = new HashMap<Long, AuditItem>();
         items.put(1L, item);
         final AuditSnapshot snapshot = new DefaultAuditSnapshot(1, Collections.singletonList(rule),
@@ -57,7 +59,7 @@ class AuditMethodInterceptorTest {
         };
         return new AuditEngine(manager, new RuleMatcher(), sandbox,
                 new CollectEngine(sandbox, Collections.emptyList()), new RenderEngine(sandbox),
-                provider, null, dispatcher, DeliveryPolicy.ALWAYS, null);
+                provider, new AuditEventPublisher(dispatcher, DeliveryPolicy.ALWAYS), null);
     }
 
     @Test

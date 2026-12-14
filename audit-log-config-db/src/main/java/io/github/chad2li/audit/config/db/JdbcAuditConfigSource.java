@@ -1,6 +1,5 @@
 package io.github.chad2li.audit.config.db;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.chad2li.audit.core.model.AuditItem;
 import io.github.chad2li.audit.core.model.AuditRule;
 import io.github.chad2li.audit.core.snapshot.DefaultAuditSnapshot;
@@ -20,7 +19,6 @@ import java.util.Map;
 
 public class JdbcAuditConfigSource implements AuditConfigSource {
     private final JdbcTemplate jdbc;
-    private final ObjectMapper mapper = new ObjectMapper();
 
     public JdbcAuditConfigSource(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
@@ -61,10 +59,8 @@ public class JdbcAuditConfigSource implements AuditConfigSource {
             }
 
             List<AuditRule> rules = jdbc.query(
-                    "SELECT id, tenant_id, rule_code, item_id, priority, target_type, class_pattern, method_pattern, " +
-                            "annotation_pattern, args_type_patterns, return_type_pattern, exclude_pattern, " +
-                            "condition_spel_before, condition_spel_after, collect_json, enabled, revision " +
-                            "FROM audit_rule WHERE deleted = 0",
+                    "SELECT id, tenant_id, rule_code, item_id, priority, target_type, condition_json, " +
+                            "collect_json, enabled, revision FROM audit_rule WHERE deleted = 0",
                     new RowMapper<AuditRule>() {
                         @Override public AuditRule mapRow(ResultSet rs, int rowNum) throws SQLException {
                             AuditRule rule = new AuditRule();
@@ -82,14 +78,7 @@ public class JdbcAuditConfigSource implements AuditConfigSource {
                                 throw new AuditConfigException("invalid target_type for audit_rule, id=" + id
                                         + ", rule_code=" + ruleCode + ", value=" + targetType, e);
                             }
-                            rule.setClassPattern(rs.getString("class_pattern"));
-                            rule.setMethodPattern(rs.getString("method_pattern"));
-                            rule.setAnnotationPattern(rs.getString("annotation_pattern"));
-                            rule.setArgsTypePatterns(parseList(rs.getString("args_type_patterns"), id, ruleCode));
-                            rule.setReturnTypePattern(rs.getString("return_type_pattern"));
-                            rule.setExcludePattern(rs.getString("exclude_pattern"));
-                            rule.setConditionSpelBefore(rs.getString("condition_spel_before"));
-                            rule.setConditionSpelAfter(rs.getString("condition_spel_after"));
+                            rule.setConditionJson(rs.getString("condition_json"));
                             rule.setCollectJson(rs.getString("collect_json"));
                             rule.setEnabled(rs.getInt("enabled") == 1);
                             rule.setRevision(rs.getLong("revision"));
@@ -118,18 +107,6 @@ public class JdbcAuditConfigSource implements AuditConfigSource {
                 throw e;
             }
             throw new AuditConfigException("load audit config from db failed", e);
-        }
-    }
-
-    private List<String> parseList(String json, long id, String ruleCode) {
-        if (json == null || json.trim().isEmpty()) {
-            return Collections.emptyList();
-        }
-        try {
-            return mapper.readValue(json, List.class);
-        } catch (Exception e) {
-            throw new AuditConfigException("invalid args_type_patterns for audit_rule, id=" + id
-                    + ", rule_code=" + ruleCode + ", value=" + json, e);
         }
     }
 }

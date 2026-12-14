@@ -50,6 +50,17 @@ class JdbcAuditStoreTest {
         assertEquals(Integer.valueOf(2), jdbc.queryForObject("SELECT COUNT(*) FROM audit_log_extra", Integer.class));
         String json = jdbc.queryForObject("SELECT content_json FROM audit_log_extra WHERE event_id = 'e1'", String.class);
         assertTrue(json.contains("张三"));
+        java.util.Map<String, Object> row = jdbc.queryForMap(
+                "SELECT * FROM audit_log WHERE event_id = 'e1'");
+        assertEquals("METHOD", row.get("target_type"));
+        assertEquals("登录", row.get("title"));
+        assertEquals("张三登录", row.get("content"));
+        assertEquals("{}", row.get("target_key_json"));
+        java.util.Map<String, Object> extra = jdbc.queryForMap(
+                "SELECT * FROM audit_log_extra WHERE event_id = 'e1'");
+        assertEquals(Integer.valueOf(1), extra.get("content_schema_version"));
+        assertTrue(!extra.containsKey("title"));
+        assertTrue(!extra.containsKey("content"));
     }
 
     @Test
@@ -66,6 +77,26 @@ class JdbcAuditStoreTest {
         String json = jdbc.queryForObject(
                 "SELECT content_json FROM audit_log_extra WHERE event_id = 'e1'", String.class);
         assertTrue(json.length() > 65535);
+    }
+
+    @Test
+    void storesDbEventTargetTypeSchemaVersionAndTargetKeyJson() {
+        AuditEvent event = event("db1");
+        event.setTargetType(AuditEvent.TARGET_TYPE_DB);
+        event.setContentSchemaVersion(2);
+        event.getTargetKeyJson().put("id", 42L);
+        event.getTargetKeyJson().put("user_code", "U001");
+        event.setTargetType(AuditEvent.TARGET_TYPE_DB);
+
+        new JdbcAuditStore(jdbc).write(Collections.singletonList(event));
+
+        java.util.Map<String, Object> row = jdbc.queryForMap(
+                "SELECT * FROM audit_log WHERE event_id = 'db1'");
+        assertEquals("DB", row.get("target_type"));
+        assertTrue(String.valueOf(row.get("target_key_json")).contains("\"id\":42"));
+        assertTrue(String.valueOf(row.get("target_key_json")).contains("\"user_code\":\"U001\""));
+        assertEquals(Integer.valueOf(2), jdbc.queryForObject(
+                "SELECT content_schema_version FROM audit_log_extra WHERE event_id = 'db1'", Integer.class));
     }
 
     @Test
@@ -89,9 +120,9 @@ class JdbcAuditStoreTest {
     @Test
     void retryStillWritesMainRowWhenExtraAlreadyExists() {
         AuditEvent event = event("e1");
-        jdbc.update("INSERT INTO audit_log_extra(event_id, title, content, content_json, created_at) "
-                + "VALUES (?, ?, ?, ?, ?)", event.getEventId(), event.getTitle(), event.getContent(),
-                "{}", new java.sql.Timestamp(event.getCreatedAt()));
+        jdbc.update("INSERT INTO audit_log_extra(event_id, content_json, content_schema_version, created_at) "
+                + "VALUES (?, ?, ?, ?)", event.getEventId(), "{}", 1,
+                new java.sql.Timestamp(event.getCreatedAt()));
 
         new JdbcAuditStore(jdbc).write(Collections.singletonList(event));
 
@@ -110,8 +141,8 @@ class JdbcAuditStoreTest {
         try {
             outer.execute(new org.springframework.transaction.support.TransactionCallback<Void>() {
                 @Override public Void doInTransaction(org.springframework.transaction.TransactionStatus status) {
-                    jdbc.update("INSERT INTO audit_log_extra(event_id, title, content, content_json, created_at) "
-                            + "VALUES ('business', 't', 'c', '{}', CURRENT_TIMESTAMP)");
+                    jdbc.update("INSERT INTO audit_log_extra(event_id, content_json, created_at) "
+                            + "VALUES ('business', '{}', CURRENT_TIMESTAMP)");
                     store.write(Collections.singletonList(event("e1")));
                     throw new IllegalStateException("business failure");
                 }

@@ -1,10 +1,8 @@
 package io.github.chad2li.audit.core.model;
 
-import java.util.ArrayList;
-import java.util.List;
-
+/** 审计规则：METHOD（代码拦截）或 DB（表拦截），内容由 conditionJson/collectJson 承载。 */
 public class AuditRule {
-    public enum TargetType { METHOD, MYBATIS, CUSTOM }
+    public enum TargetType { METHOD, DB }
 
     private Long id;
     private String tenantId = "";
@@ -12,14 +10,7 @@ public class AuditRule {
     private Long itemId;
     private int priority = 100;
     private TargetType targetType = TargetType.METHOD;
-    private String classPattern;
-    private String methodPattern;
-    private String annotationPattern;
-    private List<String> argsTypePatterns = new ArrayList<String>();
-    private String returnTypePattern;
-    private String excludePattern;
-    private String conditionSpelBefore;
-    private String conditionSpelAfter;
+    private String conditionJson = "{}";
     private String collectJson = "{}";
     private boolean enabled = true;
     private long revision;
@@ -35,25 +26,11 @@ public class AuditRule {
     public int getPriority() { return priority; }
     public void setPriority(int priority) { this.priority = priority; }
     public TargetType getTargetType() { return targetType; }
-    public void setTargetType(TargetType targetType) { this.targetType = targetType == null ? TargetType.METHOD : targetType; }
-    public String getClassPattern() { return classPattern; }
-    public void setClassPattern(String classPattern) { this.classPattern = classPattern; }
-    public String getMethodPattern() { return methodPattern; }
-    public void setMethodPattern(String methodPattern) { this.methodPattern = methodPattern; }
-    public String getAnnotationPattern() { return annotationPattern; }
-    public void setAnnotationPattern(String annotationPattern) { this.annotationPattern = annotationPattern; }
-    public List<String> getArgsTypePatterns() { return argsTypePatterns; }
-    public void setArgsTypePatterns(List<String> argsTypePatterns) { this.argsTypePatterns = argsTypePatterns == null ? new ArrayList<String>() : argsTypePatterns; }
-    public String getReturnTypePattern() { return returnTypePattern; }
-    public void setReturnTypePattern(String returnTypePattern) { this.returnTypePattern = returnTypePattern; }
-    public String getExcludePattern() { return excludePattern; }
-    public void setExcludePattern(String excludePattern) { this.excludePattern = excludePattern; }
-    public String getConditionSpelBefore() { return conditionSpelBefore; }
-    public void setConditionSpelBefore(String conditionSpelBefore) { this.conditionSpelBefore = conditionSpelBefore; }
-    public String getConditionSpelAfter() { return conditionSpelAfter; }
-    public void setConditionSpelAfter(String conditionSpelAfter) { this.conditionSpelAfter = conditionSpelAfter; }
+    public void setTargetType(TargetType targetType) { this.targetType = targetType; }
+    public String getConditionJson() { return conditionJson; }
+    public void setConditionJson(String conditionJson) { this.conditionJson = conditionJson; }
     public String getCollectJson() { return collectJson; }
-    public void setCollectJson(String collectJson) { this.collectJson = collectJson == null ? "{}" : collectJson; }
+    public void setCollectJson(String collectJson) { this.collectJson = collectJson; }
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
     public long getRevision() { return revision; }

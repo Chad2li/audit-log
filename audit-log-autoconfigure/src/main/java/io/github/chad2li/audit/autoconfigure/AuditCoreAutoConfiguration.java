@@ -4,9 +4,13 @@ import io.github.chad2li.audit.core.dispatch.AuditDispatcher;
 import io.github.chad2li.audit.core.dispatch.AsyncAuditDispatcher;
 import io.github.chad2li.audit.core.dispatch.DeadLetterHandler;
 import io.github.chad2li.audit.core.dispatch.DirectAuditDispatcher;
+import io.github.chad2li.audit.core.dispatch.SingleThreadAuditExecutor;
 import io.github.chad2li.audit.core.engine.AuditEngine;
+import io.github.chad2li.audit.core.engine.AuditEventPublisher;
 import io.github.chad2li.audit.core.engine.CollectEngine;
 import io.github.chad2li.audit.core.engine.RenderEngine;
+import io.github.chad2li.audit.core.engine.TableAuditEngine;
+import io.github.chad2li.audit.core.match.DbRuleMatcher;
 import io.github.chad2li.audit.core.match.RuleMatcher;
 import io.github.chad2li.audit.core.model.AuditSubject;
 import io.github.chad2li.audit.core.snapshot.SnapshotManager;
@@ -15,10 +19,10 @@ import io.github.chad2li.audit.core.spel.SpelSandbox;
 import io.github.chad2li.audit.core.spi.AuditCollector;
 import io.github.chad2li.audit.core.spi.AuditConfigSource;
 import io.github.chad2li.audit.core.spi.AuditContextProvider;
+import io.github.chad2li.audit.core.spi.AuditExecutor;
 import io.github.chad2li.audit.core.spi.AuditFailureHandler;
 import io.github.chad2li.audit.core.spi.AuditMetrics;
 import io.github.chad2li.audit.core.spi.AuditStore;
-import io.github.chad2li.audit.core.spi.DbChangeSource;
 import io.github.chad2li.audit.core.spi.DbColumnComparator;
 import io.github.chad2li.audit.core.spi.DbValueComparator;
 import io.github.chad2li.audit.core.spi.DbValueComparatorRegistry;
@@ -124,15 +128,52 @@ public class AuditCoreAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
+    public AuditExecutor auditExecutor() {
+        return new SingleThreadAuditExecutor();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
     public AuditDispatcher auditDispatcher(AuditStore store, AuditFailureHandler failureHandler,
                                            AuditProperties properties,
-                                           ObjectProvider<AuditMetrics> metrics) {
+                                           ObjectProvider<AuditMetrics> metrics,
+                                           AuditExecutor executor) {
         if (!properties.isAsync()) {
             return new DirectAuditDispatcher(store, failureHandler, 0, metrics.getIfAvailable());
         }
         return new AsyncAuditDispatcher(properties.getQueueCapacity(), properties.getBatchSize(),
                 store, failureHandler, properties.getOverflowPolicy(),
-                properties.getQueueOfferTimeoutMillis(), metrics.getIfAvailable());
+                properties.getQueueOfferTimeoutMillis(), metrics.getIfAvailable(), executor);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public AuditEventPublisher auditEventPublisher(AuditDispatcher dispatcher, AuditProperties properties) {
+        return new AuditEventPublisher(dispatcher, properties.getDeliveryPolicy());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public RenderEngine auditRenderEngine(SpelSandbox sandbox, ObjectProvider<AuditMetrics> metrics) {
+        return new RenderEngine(sandbox, metrics.getIfAvailable());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public DbRuleMatcher dbRuleMatcher(AuditProperties properties) {
+        return new DbRuleMatcher(properties.getCache().getMatchCandidates(),
+                properties.getTableAudit().getMaxRows());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public TableAuditEngine tableAuditEngine(SnapshotManager snapshots, DbRuleMatcher matcher,
+                                             SpelSandbox sandbox, RenderEngine renderEngine,
+                                             AuditContextProvider contextProvider,
+                                             AuditEventPublisher publisher,
+                                             ObjectProvider<AuditMetrics> metrics) {
+        return new TableAuditEngine(snapshots, matcher, sandbox, renderEngine, contextProvider, publisher,
+                metrics.getIfAvailable());
     }
 
     @Bean
@@ -155,14 +196,12 @@ public class AuditCoreAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public AuditEngine auditEngine(SnapshotManager snapshots, AuditContextProvider contextProvider,
-                                   ObjectProvider<DbChangeSource> dbChangeSource,
                                    ObjectProvider<AuditMetrics> metrics, SpelSandbox sandbox,
-                                   List<AuditCollector> collectors, AuditDispatcher dispatcher,
-                                   AuditProperties properties) {
+                                   RenderEngine renderEngine, AuditEventPublisher publisher,
+                                   List<AuditCollector> collectors, AuditProperties properties) {
         return new AuditEngine(snapshots,
                 new RuleMatcher(properties.getCache().getMatchCandidates()), sandbox,
-                new CollectEngine(sandbox, collectors), new RenderEngine(sandbox),
-                contextProvider, dbChangeSource.getIfAvailable(), dispatcher,
-                properties.getDeliveryPolicy(), metrics.getIfAvailable());
+                new CollectEngine(sandbox, collectors), renderEngine,
+                contextProvider, publisher, metrics.getIfAvailable());
     }
 }

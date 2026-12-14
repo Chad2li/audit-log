@@ -19,6 +19,7 @@ public class AuditProperties {
     private DeadLetter deadLetter = new DeadLetter();
     private Cache cache = new Cache();
     private Config config = new Config();
+    private TableAudit tableAudit = new TableAudit();
 
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
@@ -48,6 +49,8 @@ public class AuditProperties {
     public void setCache(Cache cache) { this.cache = cache; }
     public Config getConfig() { return config; }
     public void setConfig(Config config) { this.config = config; }
+    public TableAudit getTableAudit() { return tableAudit; }
+    public void setTableAudit(TableAudit tableAudit) { this.tableAudit = tableAudit; }
 
     public static class Retention {
         private int days = 180;
@@ -81,6 +84,13 @@ public class AuditProperties {
         public void setExpressions(int expressions) { this.expressions = expressions; }
         public int getDbComparators() { return dbComparators; }
         public void setDbComparators(int dbComparators) { this.dbComparators = dbComparators; }
+    }
+
+    /** 表级审计全局配置。 */
+    public static class TableAudit {
+        private int maxRows = 100;
+        public int getMaxRows() { return maxRows; }
+        public void setMaxRows(int maxRows) { this.maxRows = maxRows; }
     }
 
     public static class Config {

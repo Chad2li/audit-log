@@ -3,6 +3,7 @@ DROP TABLE IF EXISTS audit_log;
 DROP TABLE IF EXISTS audit_rule;
 DROP TABLE IF EXISTS audit_item;
 DROP TABLE IF EXISTS t_user;
+DROP TABLE IF EXISTS t_order;
 
 CREATE TABLE t_user (
     id           BIGINT       NOT NULL,
@@ -13,82 +14,84 @@ CREATE TABLE t_user (
     PRIMARY KEY (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE t_order (
+    id       BIGINT        NOT NULL,
+    order_no VARCHAR(64)   NOT NULL,
+    amount   DECIMAL(12,2) NOT NULL,
+    status   VARCHAR(32)   NOT NULL,
+    PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE audit_log (
-    id             BIGINT       NOT NULL AUTO_INCREMENT,
-    event_id       VARCHAR(64)  NOT NULL,
-    tenant_id      VARCHAR(64)  NOT NULL DEFAULT '',
-    item_id        BIGINT       NOT NULL,
-    rule_id        BIGINT       NOT NULL,
-    item_code      VARCHAR(64)  NOT NULL,
-    rule_code      VARCHAR(128) NOT NULL,
-    module         VARCHAR(64)  NOT NULL,
-    status         VARCHAR(16)  NOT NULL,
-    error_type     VARCHAR(128),
-    error_msg      VARCHAR(1024),
-    operator_id    VARCHAR(64),
-    operator_name  VARCHAR(128),
-    trace_id       VARCHAR(64),
-    request_id     VARCHAR(64),
-    ip             VARCHAR(64),
-    target_key     VARCHAR(256),
-    cost_ms        INT,
-    rule_revision  BIGINT,
-    item_revision  BIGINT,
-    created_at     DATETIME(3)  NOT NULL,
+    id             BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    event_id       VARCHAR(64)  NOT NULL COMMENT '事件唯一标识',
+    tenant_id      VARCHAR(64)  NOT NULL DEFAULT '' COMMENT '租户，空串为默认租户',
+    item_id        BIGINT       NOT NULL COMMENT '审计项',
+    rule_id        BIGINT       NOT NULL COMMENT '审计规则',
+    item_code      VARCHAR(64)  NOT NULL COMMENT '审计项编码',
+    rule_code      VARCHAR(128) NOT NULL COMMENT '规则编码',
+    module         VARCHAR(64)  NOT NULL COMMENT '业务模块',
+    target_type    VARCHAR(16)  NOT NULL COMMENT '规则类型：METHOD/DB',
+    status         VARCHAR(16)  NOT NULL COMMENT '状态：SUCCESS/FAILED/ROLLED_BACK',
+    error_type     VARCHAR(128) COMMENT '异常类型',
+    error_msg      VARCHAR(1024) COMMENT '异常信息',
+    title          VARCHAR(512) COMMENT '日志标题',
+    content        VARCHAR(4096) COMMENT '日志内容',
+    operator_id    VARCHAR(64) COMMENT '操作人标识',
+    operator_name  VARCHAR(128) COMMENT '操作人名称',
+    trace_id       VARCHAR(64) COMMENT '链路标识',
+    request_id     VARCHAR(64) COMMENT '请求标识',
+    ip             VARCHAR(64) COMMENT '来源 IP',
+    target_key_json TEXT       COMMENT '业务主键完整对象，如 {"id":42,"user_code":"U001"}',
+    cost_ms        INT COMMENT '耗时（毫秒）',
+    rule_revision  BIGINT COMMENT '规则版本',
+    item_revision  BIGINT COMMENT '审计项版本',
+    created_at     DATETIME(3)  NOT NULL COMMENT '创建时间',
     PRIMARY KEY (id),
     UNIQUE KEY uk_event_id (event_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='审计日志主表';
 
 CREATE TABLE audit_log_extra (
-    event_id               VARCHAR(64)  NOT NULL,
-    title                  VARCHAR(512),
-    content                VARCHAR(4096),
-    content_json           MEDIUMTEXT,
-    content_schema_version INT          NOT NULL DEFAULT 1,
-    created_at             DATETIME(3)  NOT NULL,
+    event_id               VARCHAR(64)  NOT NULL COMMENT '事件唯一标识',
+    content_json           MEDIUMTEXT COMMENT '结构化日志内容',
+    content_schema_version INT          NOT NULL DEFAULT 1 COMMENT '内容结构版本：METHOD=1，DB=2',
+    created_at             DATETIME(3)  NOT NULL COMMENT '创建时间',
     PRIMARY KEY (event_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='审计日志扩展内容';
 
 CREATE TABLE audit_item (
-    id           BIGINT       NOT NULL AUTO_INCREMENT,
-    tenant_id    VARCHAR(64)  NOT NULL DEFAULT '',
-    priority     INT          NOT NULL DEFAULT 100,
-    item_code    VARCHAR(64)  NOT NULL,
-    module       VARCHAR(64)  NOT NULL,
-    title_spel   VARCHAR(1024),
-    content_spel VARCHAR(4096),
-    remark       VARCHAR(512),
-    enabled      TINYINT      NOT NULL DEFAULT 1,
-    revision     BIGINT       NOT NULL DEFAULT 0,
-    deleted      TINYINT      NOT NULL DEFAULT 0,
-    created_at   DATETIME     DEFAULT CURRENT_TIMESTAMP,
-    updated_at   DATETIME     DEFAULT CURRENT_TIMESTAMP,
+    id           BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id    VARCHAR(64)  NOT NULL DEFAULT '' COMMENT '租户，空串为默认租户',
+    priority     INT          NOT NULL DEFAULT 100 COMMENT '审计项优先级，值小优先',
+    item_code    VARCHAR(64)  NOT NULL COMMENT '审计项编码，租户内唯一',
+    module       VARCHAR(64)  NOT NULL COMMENT '业务模块',
+    title_spel   VARCHAR(1024) COMMENT '标题 SpEL 模板',
+    content_spel VARCHAR(4096) COMMENT '内容 SpEL 模板',
+    remark       VARCHAR(512) COMMENT '备注',
+    enabled      TINYINT      NOT NULL DEFAULT 1 COMMENT '是否启用',
+    revision     BIGINT       NOT NULL DEFAULT 0 COMMENT '配置版本',
+    deleted      TINYINT      NOT NULL DEFAULT 0 COMMENT '逻辑删除',
+    created_at   DATETIME     DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at   DATETIME     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (id),
     UNIQUE KEY uk_tenant_item_code (tenant_id, item_code)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='审计项';
 
 CREATE TABLE audit_rule (
-    id                    BIGINT       NOT NULL AUTO_INCREMENT,
-    tenant_id             VARCHAR(64)  NOT NULL DEFAULT '',
-    rule_code             VARCHAR(128) NOT NULL,
-    item_id               BIGINT       NOT NULL,
-    priority              INT          NOT NULL DEFAULT 100,
-    target_type           VARCHAR(16)  NOT NULL DEFAULT 'METHOD',
-    class_pattern         VARCHAR(256),
-    method_pattern        VARCHAR(128),
-    annotation_pattern    VARCHAR(256),
-    args_type_patterns    VARCHAR(1024),
-    return_type_pattern   VARCHAR(256),
-    exclude_pattern       VARCHAR(512),
-    condition_spel_before VARCHAR(2048),
-    condition_spel_after  VARCHAR(2048),
-    collect_json          TEXT         NOT NULL,
-    enabled               TINYINT      NOT NULL DEFAULT 1,
-    revision              BIGINT       NOT NULL DEFAULT 0,
-    deleted               TINYINT      NOT NULL DEFAULT 0,
-    created_at            DATETIME     DEFAULT CURRENT_TIMESTAMP,
-    updated_at            DATETIME     DEFAULT CURRENT_TIMESTAMP,
+    id             BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id      VARCHAR(64)  NOT NULL DEFAULT '' COMMENT '租户，空串为默认租户',
+    rule_code      VARCHAR(128) NOT NULL COMMENT '规则编码，租户内唯一',
+    item_id        BIGINT       NOT NULL COMMENT '所属审计项',
+    priority       INT          NOT NULL DEFAULT 100 COMMENT '同 item 下值小优先',
+    target_type    VARCHAR(16)  NOT NULL COMMENT '规则类型：METHOD=代码拦截，DB=表拦截',
+    condition_json TEXT         NOT NULL COMMENT '匹配条件：METHOD 为方法匹配与执行后 condition；DB 为表名、操作与行级 condition',
+    collect_json   TEXT         NOT NULL COMMENT '采集配置：METHOD 为业务字段采集与可选 targetKeys；DB 为 includeColumns/ignoreColumns/primaryKey/maxRows/targetKeys',
+    enabled        TINYINT      NOT NULL DEFAULT 1 COMMENT '是否启用',
+    revision       BIGINT       NOT NULL DEFAULT 0 COMMENT '配置版本',
+    deleted        TINYINT      NOT NULL DEFAULT 0 COMMENT '逻辑删除',
+    created_at     DATETIME     DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at     DATETIME     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (id),
     UNIQUE KEY uk_tenant_rule_code (tenant_id, rule_code),
     KEY idx_item (item_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='审计规则';

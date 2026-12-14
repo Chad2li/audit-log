@@ -25,13 +25,13 @@ import java.util.List;
  */
 public class JdbcAuditStore implements AuditStore {
     private static final String EXTRA_SQL =
-            "INSERT INTO audit_log_extra (event_id, title, content, content_json, content_schema_version, created_at) " +
-                    "VALUES (?, ?, ?, ?, ?, ?)";
+            "INSERT INTO audit_log_extra (event_id, content_json, content_schema_version, created_at) " +
+                    "VALUES (?, ?, ?, ?)";
     private static final String LOG_SQL =
-            "INSERT INTO audit_log (event_id, tenant_id, item_id, rule_id, item_code, rule_code, module, status, " +
-                    "error_type, error_msg, operator_id, operator_name, trace_id, request_id, ip, target_key, cost_ms, " +
-                    "rule_revision, item_revision, created_at) " +
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            "INSERT INTO audit_log (event_id, tenant_id, item_id, rule_id, item_code, rule_code, module, target_type, " +
+                    "status, error_type, error_msg, title, content, operator_id, operator_name, trace_id, request_id, " +
+                    "ip, target_key_json, cost_ms, rule_revision, item_revision, created_at) " +
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactionTemplate;
@@ -96,11 +96,9 @@ public class JdbcAuditStore implements AuditStore {
             @Override public void setValues(PreparedStatement ps, int i) throws SQLException {
                 AuditEvent event = events.get(i);
                 ps.setString(1, event.getEventId());
-                ps.setString(2, event.getTitle());
-                ps.setString(3, event.getContent());
-                ps.setString(4, json(event));
-                ps.setInt(5, event.getContentSchemaVersion());
-                ps.setTimestamp(6, new Timestamp(event.getCreatedAt()));
+                ps.setString(2, json(event));
+                ps.setInt(3, event.getContentSchemaVersion());
+                ps.setTimestamp(4, new Timestamp(event.getCreatedAt()));
             }
             @Override public int getBatchSize() { return events.size(); }
         });
@@ -117,22 +115,34 @@ public class JdbcAuditStore implements AuditStore {
                 ps.setString(5, event.getItemCode());
                 ps.setString(6, event.getRuleCode());
                 ps.setString(7, event.getModule());
-                ps.setString(8, event.getStatus() == null ? AuditEvent.Status.SUCCESS.name() : event.getStatus().name());
-                ps.setString(9, event.getErrorType());
-                ps.setString(10, event.getErrorMsg());
-                ps.setString(11, event.getOperatorId());
-                ps.setString(12, event.getOperatorName());
-                ps.setString(13, event.getTraceId());
-                ps.setString(14, event.getRequestId());
-                ps.setString(15, event.getIp());
-                ps.setString(16, event.getTargetKey());
-                if (event.getCostMs() == null) { ps.setNull(17, java.sql.Types.INTEGER); } else { ps.setInt(17, event.getCostMs()); }
-                if (event.getRuleRevision() == null) { ps.setNull(18, java.sql.Types.BIGINT); } else { ps.setLong(18, event.getRuleRevision()); }
-                if (event.getItemRevision() == null) { ps.setNull(19, java.sql.Types.BIGINT); } else { ps.setLong(19, event.getItemRevision()); }
-                ps.setTimestamp(20, new Timestamp(event.getCreatedAt()));
+                ps.setString(8, event.getTargetType() == null ? AuditEvent.TARGET_TYPE_METHOD : event.getTargetType());
+                ps.setString(9, event.getStatus() == null ? AuditEvent.Status.SUCCESS.name() : event.getStatus().name());
+                ps.setString(10, event.getErrorType());
+                ps.setString(11, event.getErrorMsg());
+                ps.setString(12, event.getTitle());
+                ps.setString(13, event.getContent());
+                ps.setString(14, event.getOperatorId());
+                ps.setString(15, event.getOperatorName());
+                ps.setString(16, event.getTraceId());
+                ps.setString(17, event.getRequestId());
+                ps.setString(18, event.getIp());
+                ps.setString(19, targetKeyJson(event));
+                if (event.getCostMs() == null) { ps.setNull(20, java.sql.Types.INTEGER); } else { ps.setInt(20, event.getCostMs()); }
+                if (event.getRuleRevision() == null) { ps.setNull(21, java.sql.Types.BIGINT); } else { ps.setLong(21, event.getRuleRevision()); }
+                if (event.getItemRevision() == null) { ps.setNull(22, java.sql.Types.BIGINT); } else { ps.setLong(22, event.getItemRevision()); }
+                ps.setTimestamp(23, new Timestamp(event.getCreatedAt()));
             }
             @Override public int getBatchSize() { return events.size(); }
         });
+    }
+
+    private String targetKeyJson(AuditEvent event) {
+        try {
+            return mapper.writeValueAsString(event.getTargetKeyJson() == null
+                    ? java.util.Collections.<String, Object>emptyMap() : event.getTargetKeyJson());
+        } catch (Exception e) {
+            return "{}";
+        }
     }
 
     private String json(AuditEvent event) {

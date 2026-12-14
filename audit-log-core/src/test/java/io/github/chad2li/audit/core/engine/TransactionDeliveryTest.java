@@ -10,17 +10,18 @@ import io.github.chad2li.audit.core.model.AuditSubject;
 import io.github.chad2li.audit.core.model.MethodInfo;
 import io.github.chad2li.audit.core.snapshot.DefaultAuditSnapshot;
 import io.github.chad2li.audit.core.snapshot.SnapshotManager;
+import io.github.chad2li.audit.core.spel.SpelSandbox;
 import io.github.chad2li.audit.core.spi.AuditConfigSource;
 import io.github.chad2li.audit.core.spi.AuditContextProvider;
 import io.github.chad2li.audit.core.spi.AuditInvocation;
 import io.github.chad2li.audit.core.spi.AuditSnapshot;
-import io.github.chad2li.audit.core.spel.SpelSandbox;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -36,12 +37,13 @@ class TransactionDeliveryTest {
         }
     }
 
-    private AuditEngine engine(DeliveryPolicy policy, List<AuditEvent> events) {
+    private AuditEngine engine(DeliveryPolicy policy, final List<AuditEvent> events) {
         AuditItem item = new AuditItem();
         item.setId(1L); item.setItemCode("LOGIN"); item.setModule("用户"); item.setPriority(1);
         AuditRule rule = new AuditRule();
         rule.setId(1L); rule.setRuleCode("R1"); rule.setItemId(1L); rule.setPriority(1);
-        rule.setClassPattern("com.demo.UserService"); rule.setMethodPattern("update*");
+        rule.setTargetType(AuditRule.TargetType.METHOD);
+        rule.setConditionJson("{\"classPattern\":\"com.demo.UserService\",\"methodPattern\":\"update*\"}");
         Map<Long, AuditItem> items = new HashMap<Long, AuditItem>();
         items.put(1L, item);
         final AuditSnapshot snapshot = new DefaultAuditSnapshot(1, Collections.singletonList(rule),
@@ -57,9 +59,10 @@ class TransactionDeliveryTest {
         AuditDispatcher dispatcher = new AuditDispatcher() {
             @Override public void dispatch(AuditEvent event) { events.add(event); }
         };
+        AuditEventPublisher publisher = new AuditEventPublisher(dispatcher, policy);
         return new AuditEngine(manager, new RuleMatcher(), sandbox,
                 new CollectEngine(sandbox, Collections.emptyList()), new RenderEngine(sandbox),
-                provider, null, dispatcher, policy, null);
+                provider, publisher, null);
     }
 
     private AuditInvocation invocation() {
@@ -78,6 +81,14 @@ class TransactionDeliveryTest {
         List<TransactionSynchronization> syncs = TransactionSynchronizationManager.getSynchronizations();
         for (TransactionSynchronization sync : syncs) {
             sync.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
+        }
+    }
+
+    private void completeCommit() {
+        List<TransactionSynchronization> syncs = TransactionSynchronizationManager.getSynchronizations();
+        for (TransactionSynchronization sync : syncs) {
+            sync.afterCommit();
+            sync.afterCompletion(TransactionSynchronization.STATUS_COMMITTED);
         }
     }
 
@@ -108,5 +119,23 @@ class TransactionDeliveryTest {
         engine(DeliveryPolicy.ALWAYS, events).intercept(invocation());
         assertEquals(1, events.size());
         assertEquals(AuditEvent.Status.SUCCESS, events.get(0).getStatus());
+    }
+
+    @Test
+    void publishAllRegistersSingleSynchronizationAndDeliversBatch() {
+        final List<AuditEvent> events = new ArrayList<AuditEvent>();
+        AuditEventPublisher publisher = new AuditEventPublisher(new AuditDispatcher() {
+            @Override public void dispatch(AuditEvent event) { events.add(event); }
+            @Override public void dispatchAll(List<AuditEvent> batch) { events.addAll(batch); }
+        }, DeliveryPolicy.ALWAYS);
+        TransactionSynchronizationManager.initSynchronization();
+        AuditEvent first = new AuditEvent();
+        first.setEventId("e1");
+        AuditEvent second = new AuditEvent();
+        second.setEventId("e2");
+        publisher.publishAll(Arrays.asList(first, second));
+        assertEquals(1, TransactionSynchronizationManager.getSynchronizations().size());
+        completeCommit();
+        assertEquals(2, events.size());
     }
 }

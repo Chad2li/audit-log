@@ -1,12 +1,16 @@
 package io.github.chad2li.audit.core.model;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 
 /** 一条审计事件，也是落库单元。 */
 public class AuditEvent {
     public enum Status { SUCCESS, FAILED, ROLLED_BACK }
+
+    public static final String TARGET_TYPE_METHOD = "METHOD";
+    public static final String TARGET_TYPE_DB = "DB";
 
     private String eventId = UUID.randomUUID().toString();
     private String tenantId = "";
@@ -15,6 +19,7 @@ public class AuditEvent {
     private String itemCode;
     private String ruleCode;
     private String module;
+    private String targetType = TARGET_TYPE_METHOD;
     private String title;
     private String content;
     private Map<String, Object> contentJson = new HashMap<String, Object>();
@@ -27,7 +32,7 @@ public class AuditEvent {
     private String traceId;
     private String requestId;
     private String ip;
-    private String targetKey;
+    private Map<String, Object> targetKeyJson = new LinkedHashMap<String, Object>();
     private Integer costMs;
     private Long ruleRevision;
     private Long itemRevision;
@@ -47,6 +52,10 @@ public class AuditEvent {
     public void setRuleCode(String ruleCode) { this.ruleCode = ruleCode; }
     public String getModule() { return module; }
     public void setModule(String module) { this.module = module; }
+    public String getTargetType() { return targetType; }
+    public void setTargetType(String targetType) {
+        this.targetType = targetType == null || targetType.trim().isEmpty() ? TARGET_TYPE_METHOD : targetType;
+    }
     public String getTitle() { return title; }
     public void setTitle(String title) { this.title = title; }
     public String getContent() { return content; }
@@ -71,8 +80,10 @@ public class AuditEvent {
     public void setRequestId(String requestId) { this.requestId = requestId; }
     public String getIp() { return ip; }
     public void setIp(String ip) { this.ip = ip; }
-    public String getTargetKey() { return targetKey; }
-    public void setTargetKey(String targetKey) { this.targetKey = targetKey; }
+    public Map<String, Object> getTargetKeyJson() { return targetKeyJson; }
+    public void setTargetKeyJson(Map<String, Object> targetKeyJson) {
+        this.targetKeyJson = targetKeyJson == null ? new LinkedHashMap<String, Object>() : targetKeyJson;
+    }
     public Integer getCostMs() { return costMs; }
     public void setCostMs(Integer costMs) { this.costMs = costMs; }
     public Long getRuleRevision() { return ruleRevision; }

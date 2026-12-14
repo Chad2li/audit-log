@@ -13,8 +13,8 @@ public @interface AuditLog {
     String title() default "";
     String content() default "";
     String collect() default "{}";
-    String conditionBefore() default "";
-    String conditionAfter() default "";
+    /** 执行后条件 SpEL，变量 #args/#result/#error/#ctx/#method */
+    String condition() default "";
     int itemPriority() default 100;
     int priority() default 100;
 }

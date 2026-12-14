@@ -16,6 +16,11 @@ scripts=(
   test-storage-selection.sh
   test-autoconfigure-slices.sh
   test-mybatis.sh
+  test-method-rules.sh
+  test-table-rules.sh
+  test-table-interceptor.sh
+  test-max-rows.sh
+  test-mixed-scenarios.sh
   test-integration.sh
   test-packaging.sh
   test-es.sh

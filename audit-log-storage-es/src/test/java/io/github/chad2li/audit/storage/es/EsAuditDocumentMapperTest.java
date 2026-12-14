@@ -37,7 +37,9 @@ class EsAuditDocumentMapperTest {
         e.setTraceId("tr1");
         e.setRequestId("rq1");
         e.setIp("127.0.0.1");
-        e.setTargetKey("k1");
+        e.setTargetType(AuditEvent.TARGET_TYPE_DB);
+        e.getTargetKeyJson().put("id", 42L);
+        e.getTargetKeyJson().put("user_code", "U001");
         e.setCostMs(12);
         e.setRuleRevision(3L);
         e.setItemRevision(4L);
@@ -70,7 +72,10 @@ class EsAuditDocumentMapperTest {
         assertEquals("tr1", s.get("traceId"));
         assertEquals("rq1", s.get("requestId"));
         assertEquals("127.0.0.1", s.get("ip"));
-        assertEquals("k1", s.get("targetKey"));
+        assertEquals("DB", s.get("targetType"));
+        assertEquals(42L, ((Map<?, ?>) s.get("targetKeyJson")).get("id"));
+        assertEquals("U001", ((Map<?, ?>) s.get("targetKeyJson")).get("user_code"));
+        assertFalse(s.containsKey("targetKey"));
         assertEquals(12, s.get("costMs"));
         assertEquals(3L, s.get("ruleRevision"));
         assertEquals(4L, s.get("itemRevision"));
@@ -92,6 +97,8 @@ class EsAuditDocumentMapperTest {
         assertFalse(s.containsKey("errorType"));
         assertFalse(s.containsKey("costMs"));
         assertTrue(((Map<?, ?>) s.get("contentJson")).isEmpty());
+        assertEquals("METHOD", s.get("targetType"));
+        assertTrue(((Map<?, ?>) s.get("targetKeyJson")).isEmpty());
     }
 
     @Test

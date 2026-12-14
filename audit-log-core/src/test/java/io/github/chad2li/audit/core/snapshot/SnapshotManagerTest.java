@@ -34,7 +34,7 @@ class SnapshotManagerTest {
         rule.setRuleCode("R1");
         rule.setItemId(10L);
         rule.setTargetType(AuditRule.TargetType.METHOD);
-        rule.setClassPattern("com.demo.*Service");
+        rule.setConditionJson("{\"classPattern\":\"com.demo.*Service\"}");
         rule.setEnabled(true);
         return new DefaultAuditSnapshot(revision, Collections.singletonList(rule), tenantRules, items);
     }
@@ -83,6 +83,7 @@ class SnapshotManagerTest {
             rule.setRuleCode("R-" + tenant);
             rule.setItemId(10L);
             rule.setTargetType(AuditRule.TargetType.METHOD);
+            rule.setConditionJson("{\"classPattern\":\"com.demo.*Service\"}");
             tenantRules.put(tenant, Collections.singletonList(rule));
         }
         SnapshotManager manager = new SnapshotManager(Collections.<AuditConfigSource>singletonList(

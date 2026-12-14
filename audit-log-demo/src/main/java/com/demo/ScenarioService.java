@@ -19,14 +19,13 @@ public class ScenarioService {
     public void tenantScoped() {
     }
 
-    @AuditLog(itemCode = "scenario.beforeAfter", conditionBefore = "#args[0] != null",
-            conditionAfter = "#result != null")
+    @AuditLog(itemCode = "scenario.shape", condition = "#result != null")
     public String shape(String name) {
         return name == null ? null : name.toUpperCase();
     }
 
     @AuditLog(itemCode = "scenario.spel", content = "'in:' + #collect.name",
-            collect = "{\"name\":\"#args[0]\",\"length\":\"#result\"}")
+            collect = "{\"name\":\"#args[0]\",\"length\":\"#result\",\"nameAgain\":\"#collect['name']\"}")
     public int length(String text) {
         return text.length();
     }

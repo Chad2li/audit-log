@@ -1,5 +1,6 @@
 package io.github.chad2li.audit.config.annotation;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.chad2li.audit.core.model.AuditItem;
 import io.github.chad2li.audit.core.model.AuditRule;
 import io.github.chad2li.audit.core.snapshot.ContentHash;
@@ -19,6 +20,8 @@ import java.util.List;
 import java.util.Map;
 
 public class AnnotationAuditConfigSource implements AuditConfigSource {
+    private static final ObjectMapper JSON = new ObjectMapper();
+
     private final List<Object> beans = new java.util.concurrent.CopyOnWriteArrayList<Object>();
 
     public AnnotationAuditConfigSource(Collection<?> beans) {
@@ -94,12 +97,7 @@ public class AnnotationAuditConfigSource implements AuditConfigSource {
                 rule.setItemId(item.getId());
                 rule.setPriority(annotation.priority());
                 rule.setTargetType(AuditRule.TargetType.METHOD);
-                rule.setClassPattern(type.getName());
-                rule.setMethodPattern(method.getName());
-                rule.setAnnotationPattern(AuditLog.class.getName());
-                rule.setArgsTypePatterns(argTypes);
-                rule.setConditionSpelBefore(emptyToNull(annotation.conditionBefore()));
-                rule.setConditionSpelAfter(emptyToNull(annotation.conditionAfter()));
+                rule.setConditionJson(conditionJson(type, method, argTypes, annotation.condition()));
                 rule.setCollectJson(annotation.collect());
                 rule.setEnabled(true);
                 rules.add(rule);
@@ -116,6 +114,23 @@ public class AnnotationAuditConfigSource implements AuditConfigSource {
         long revision = ContentHash.revision(canonicalSnapshot(items, rules));
         return new DefaultAuditSnapshot(revision, rules,
                 Collections.<String, List<AuditRule>>emptyMap(), items);
+    }
+
+    private String conditionJson(Class<?> type, Method method, List<String> argTypes, String condition) {
+        Map<String, Object> json = new LinkedHashMap<String, Object>();
+        json.put("classPattern", type.getName());
+        json.put("methodPattern", method.getName());
+        json.put("annotationPattern", AuditLog.class.getName());
+        json.put("argsTypePatterns", argTypes);
+        if (!isBlank(condition)) {
+            json.put("condition", condition);
+        }
+        try {
+            return JSON.writeValueAsString(json);
+        } catch (Exception e) {
+            throw new IllegalStateException("serialize annotation rule failed: " + type.getName()
+                    + "#" + method.getName(), e);
+        }
     }
 
     private String canonical(AuditItem item) {
@@ -137,12 +152,7 @@ public class AnnotationAuditConfigSource implements AuditConfigSource {
         append(sb, rule.getItemId());
         append(sb, rule.getPriority());
         append(sb, rule.getTargetType());
-        append(sb, rule.getClassPattern());
-        append(sb, rule.getMethodPattern());
-        append(sb, rule.getAnnotationPattern());
-        append(sb, rule.getArgsTypePatterns());
-        append(sb, rule.getConditionSpelBefore());
-        append(sb, rule.getConditionSpelAfter());
+        append(sb, rule.getConditionJson());
         append(sb, rule.getCollectJson());
         append(sb, rule.isEnabled());
         return sb.toString();

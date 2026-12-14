@@ -13,7 +13,7 @@ class AnnotationAuditConfigSourceTest {
     static class UserService {
         @AuditLog(itemCode = "USER_UPDATE", module = "用户中心", title = "#collect.name + '更新'",
                 content = "#collect.name", collect = "{\"name\":\"#args[0]\"}",
-                conditionBefore = "#args[0] != null", itemPriority = 5, priority = 10)
+                condition = "#args[0] != null", itemPriority = 5, priority = 10)
         public void update(String name) { }
 
         public void noAudit() { }
@@ -30,28 +30,28 @@ class AnnotationAuditConfigSourceTest {
     static class VariantService {
         @AuditLog(itemCode = "USER_UPDATE", module = "用户中心", title = "#collect.name + '变更'",
                 content = "#collect.name", collect = "{\"name\":\"#args[0]\"}",
-                conditionBefore = "#args[0] != null", itemPriority = 5, priority = 10)
+                condition = "#args[0] != null", itemPriority = 5, priority = 10)
         public void update(String name) { }
     }
 
     static class CollectVariantService {
         @AuditLog(itemCode = "USER_UPDATE", module = "用户中心", title = "#collect.name + '更新'",
                 content = "#collect.name", collect = "{\"name\":\"#args[0]\",\"len\":1}",
-                conditionBefore = "#args[0] != null", itemPriority = 5, priority = 10)
+                condition = "#args[0] != null", itemPriority = 5, priority = 10)
         public void update(String name) { }
     }
 
     static class ConditionVariantService {
         @AuditLog(itemCode = "USER_UPDATE", module = "用户中心", title = "#collect.name + '更新'",
                 content = "#collect.name", collect = "{\"name\":\"#args[0]\"}",
-                conditionBefore = "#args[0] != ''", itemPriority = 5, priority = 10)
+                condition = "#args[0] != ''", itemPriority = 5, priority = 10)
         public void update(String name) { }
     }
 
     static class PriorityVariantService {
         @AuditLog(itemCode = "USER_UPDATE", module = "用户中心", title = "#collect.name + '更新'",
                 content = "#collect.name", collect = "{\"name\":\"#args[0]\"}",
-                conditionBefore = "#args[0] != null", itemPriority = 6, priority = 10)
+                condition = "#args[0] != null", itemPriority = 6, priority = 10)
         public void update(String name) { }
     }
 
@@ -82,7 +82,7 @@ class AnnotationAuditConfigSourceTest {
         assertNotEquals(baseItem, itemRevision(new VariantService()));
         assertNotEquals(baseItem, itemRevision(new PriorityVariantService()));
 
-        // 规则字段：collectJson / conditionBefore / priority
+        // 规则字段：collectJson / condition / priority
         assertNotEquals(baseRule, ruleRevision(new CollectVariantService()));
         assertNotEquals(baseRule, ruleRevision(new ConditionVariantService()));
         assertNotEquals(baseRule, ruleRevision(new PriorityVariantService()));
@@ -105,7 +105,12 @@ class AnnotationAuditConfigSourceTest {
         AuditRule rule = snapshot.defaultRules().get(0);
         assertEquals("USER_UPDATE", snapshot.items().get(rule.getItemId()).getItemCode());
         assertEquals(Integer.valueOf(10), Integer.valueOf(rule.getPriority()));
-        assertEquals("#args[0] != null", rule.getConditionSpelBefore());
+        io.github.chad2li.audit.core.model.MethodRuleConfig config =
+                io.github.chad2li.audit.core.config.RuleConfigParser.parseMethod(rule);
+        assertEquals("#args[0] != null", config.getCondition());
+        assertEquals("io.github.chad2li.audit.config.annotation.AnnotationAuditConfigSourceTest$UserService", config.getClassPattern());
+        assertEquals("update", config.getMethodPattern());
+        assertEquals("java.lang.String", config.getArgsTypePatterns().get(0));
 
         AuditItem item = snapshot.items().values().iterator().next();
         assertEquals(Integer.valueOf(5), Integer.valueOf(item.getPriority()));

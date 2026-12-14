@@ -1,7 +1,8 @@
 package io.github.chad2li.audit.intercept.mybatis;
 
-import io.github.chad2li.audit.core.spi.DbChanges;
-import io.github.chad2li.audit.core.spi.DbLogTableConfig;
+import io.github.chad2li.audit.core.engine.DbPlan;
+import io.github.chad2li.audit.core.engine.DbRowChange;
+import io.github.chad2li.audit.core.engine.TableAuditEngine;
 import io.github.chad2li.audit.core.spi.DbValueComparator;
 import io.github.chad2li.audit.core.spi.DbValueComparatorRegistry;
 import io.github.chad2li.audit.core.spi.DbValueComparators;
@@ -20,171 +21,300 @@ import org.slf4j.LoggerFactory;
 
 import java.sql.Connection;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 
+/**
+ * 表级审计 MyBatis 插件：只拦截 Executor.update，按表规则采集 INSERT/UPDATE/DELETE
+ * 的逐行变更。任何审计侧异常只记日志/指标，不影响业务 SQL 的结果与异常。
+ */
 @Intercepts({@Signature(type = Executor.class, method = "update", args = {MappedStatement.class, Object.class})})
 public class MybatisDbChangeInterceptor implements Interceptor {
     private static final Logger log = LoggerFactory.getLogger(MybatisDbChangeInterceptor.class);
+    private static final Set<String> AUDIT_TABLES = Collections.unmodifiableSet(
+            new HashSet<String>(Arrays.asList("audit_log", "audit_log_extra", "audit_item", "audit_rule")));
 
     private final DbValueComparatorRegistry comparators;
+    private final TableAuditEngine engine;
 
     public MybatisDbChangeInterceptor() {
-        this(new DbValueComparatorRegistry());
+        this(new DbValueComparatorRegistry(), null);
     }
 
     public MybatisDbChangeInterceptor(DbValueComparatorRegistry comparators) {
-        this.comparators = comparators == null
-                ? new DbValueComparatorRegistry() : comparators;
+        this(comparators, null);
+    }
+
+    public MybatisDbChangeInterceptor(TableAuditEngine engine) {
+        this(new DbValueComparatorRegistry(), engine);
+    }
+
+    public MybatisDbChangeInterceptor(DbValueComparatorRegistry comparators, TableAuditEngine engine) {
+        this.comparators = comparators == null ? new DbValueComparatorRegistry() : comparators;
+        this.engine = engine;
     }
 
     @Override
     public Object intercept(Invocation invocation) throws Throwable {
+        long start = System.currentTimeMillis();
+        if (engine == null || !engine.isActive()) {
+            // 快速路径：没有启用 DB 规则时不解析 SQL
+            return invocation.proceed();
+        }
         Object[] args = invocation.getArgs();
         MappedStatement ms = args.length > 0 ? (MappedStatement) args[0] : null;
         Object parameter = args.length > 1 ? args[1] : null;
         if (ms == null) {
             return invocation.proceed();
         }
-        if (!DbChangeScope.active()) {
-            // 没有作用域就不可能产生 dbDiff，不解析语句，避免解析失败影响业务写入
+        String operation = operation(ms.getSqlCommandType());
+        if (operation == null) {
             return invocation.proceed();
         }
         BoundSql boundSql = ms.getBoundSql(parameter);
         SqlSupport.ParsedSql parsed = SqlSupport.parse(boundSql.getSql());
-        if (parsed.table == null || !DbChangeScope.allows(parsed.table)) {
+        String table = parsed.table;
+        if (table == null) {
+            return invocation.proceed();
+        }
+        if (AUDIT_TABLES.contains(table.toLowerCase(Locale.ROOT))) {
+            engine.recordSkipped();
+            return invocation.proceed();
+        }
+        DbPlan plan = engine.plan(table, operation);
+        if (plan == null) {
+            return invocation.proceed();
+        }
+        if (parsed.unsafeReason != null) {
+            engine.recordSkipped();
             return invocation.proceed();
         }
         if (isBatchExecutor(invocation.getTarget())) {
-            DbChangeScope.skip(parsed.table, "batch executor delays statements; use SIMPLE/REUSE executor for dbLog");
+            engine.recordSkipped();
             return invocation.proceed();
         }
-        SqlCommandType type = ms.getSqlCommandType();
-        DbLogTableConfig tableConfig = DbChangeScope.options(parsed.table);
-        List<Map<String, Object>> originals = new ArrayList<Map<String, Object>>();
-        boolean truncated = false;
-        int truncatedRowCount = 0;
-        if (type == SqlCommandType.UPDATE || type == SqlCommandType.DELETE) {
+
+        List<Map<String, Object>> originals = Collections.emptyList();
+        if (SqlCommandType.UPDATE == ms.getSqlCommandType()
+                || SqlCommandType.DELETE == ms.getSqlCommandType()) {
             try {
-                Executor executor = (Executor) invocation.getTarget();
-                Connection connection = executor.getTransaction().getConnection();
-                originals = SqlSupport.query(connection, parsed, boundSql, parameter,
-                        tableConfig.getMaxRows());
-                if (originals.size() > tableConfig.getMaxRows()) {
-                    truncated = true;
-                    try {
-                        truncatedRowCount = SqlSupport.count(connection, parsed, boundSql, parameter);
-                    } catch (Exception e) {
-                        truncatedRowCount = originals.size();
-                    }
-                    originals = new ArrayList<Map<String, Object>>();
-                }
+                Connection connection = connection(invocation);
+                originals = SqlSupport.query(connection, parsed, boundSql, parameter, plan.getFetchLimit());
             } catch (Exception e) {
-                DbChangeScope.skip(parsed.table, e.getMessage());
+                engine.recordSkipped();
+                log.warn("query original rows failed, table={}, operation={}", table, operation, e);
                 return invocation.proceed();
             }
-            if (originals.isEmpty() && !truncated) {
+            if (originals.isEmpty()) {
                 return invocation.proceed();
             }
         }
 
         Object result = invocation.proceed();
+
         try {
-            Executor executor = (Executor) invocation.getTarget();
-            Connection connection = executor.getTransaction().getConnection();
-            if (truncated) {
-                DbChangeScope.truncated(parsed.table, truncatedRowCount);
-            } else if (type == SqlCommandType.INSERT) {
-                recordInsert(parsed, parameter, boundSql);
-            } else if (type == SqlCommandType.DELETE) {
+            Connection connection = connection(invocation);
+            List<DbRowChange> rows = new ArrayList<DbRowChange>();
+            int totalRows;
+            if (SqlCommandType.INSERT == ms.getSqlCommandType()) {
+                totalRows = collectInsert(ms, parsed, boundSql, parameter, plan, rows);
+            } else if (SqlCommandType.DELETE == ms.getSqlCommandType()) {
+                totalRows = totalRows(connection, parsed, boundSql, parameter,
+                        originals.size(), plan.getFetchLimit());
                 for (Map<String, Object> original : originals) {
-                    DbChanges.RowDiff diff = new DbChanges.RowDiff();
-                    diff.setOriginal(original);
-                    diff.setUpdate(null);
-                    DbChangeScope.record(parsed.table, diff);
+                    rows.add(new DbRowChange(table, "DELETE", original,
+                            new LinkedHashMap<String, Object>(), new LinkedHashMap<String, Object>()));
                 }
-            } else if (type == SqlCommandType.UPDATE) {
+            } else {
+                totalRows = totalRows(connection, parsed, boundSql, parameter,
+                        originals.size(), plan.getFetchLimit());
                 for (Map<String, Object> original : originals) {
-                    Map<String, Object> updated = queryUpdated(connection, parsed, original, tableConfig);
+                    Map<String, Object> updated = queryUpdated(connection, parsed, original, plan.getPrimaryKey());
                     if (updated == null) {
-                        DbChangeScope.skip(parsed.table, "updated row not found");
+                        engine.recordMissing();
                         continue;
                     }
-                    Map<String, Object> changed = changedColumns(parsed.table, original, updated);
-                    if (!changed.isEmpty()) {
-                        DbChanges.RowDiff diff = new DbChanges.RowDiff();
-                        diff.setOriginal(original);
-                        diff.setUpdate(changed);
-                        DbChangeScope.record(parsed.table, diff);
+                    Map<String, Object> changed = changedColumns(table, original, updated, plan);
+                    if (changed.isEmpty()) {
+                        continue;
                     }
+                    rows.add(new DbRowChange(table, "UPDATE", original, updated, changed));
                 }
             }
+            engine.publish(plan, rows, totalRows, start);
         } catch (Exception e) {
-            DbChangeScope.skip(parsed.table, e.getMessage());
+            engine.recordError();
+            log.warn("collect db audit rows failed, table={}, operation={}", table, operation, e);
         }
         return result;
     }
 
-    private void recordInsert(SqlSupport.ParsedSql parsed, Object parameter, BoundSql boundSql) {
-        List<org.apache.ibatis.mapping.ParameterMapping> mappings = boundSql.getParameterMappings();
-        int columns = parsed.insertColumns.size();
-        if (parsed.insertValues && columns > 0 && !mappings.isEmpty() && mappings.size() % columns == 0) {
-            int rows = mappings.size() / columns;
-            for (int row = 0; row < rows; row++) {
-                Map<String, Object> inserted = new LinkedHashMap<String, Object>();
-                for (int column = 0; column < columns; column++) {
-                    org.apache.ibatis.mapping.ParameterMapping mapping = mappings.get(row * columns + column);
-                    inserted.put(parsed.insertColumns.get(column),
-                            SqlSupport.resolve(parameter, mapping.getProperty(), boundSql));
-                }
-                recordInsertedFields(parsed.table, inserted);
-            }
-            return;
+    private String operation(SqlCommandType type) {
+        if (type == SqlCommandType.INSERT) {
+            return "INSERT";
         }
-        Map<String, Object> inserted = new LinkedHashMap<String, Object>();
-        for (String column : parsed.insertColumns) {
-            inserted.put(column, SqlSupport.resolve(parameter, column, boundSql));
+        if (type == SqlCommandType.UPDATE) {
+            return "UPDATE";
         }
-        recordInsertedFields(parsed.table, inserted);
+        if (type == SqlCommandType.DELETE) {
+            return "DELETE";
+        }
+        return null;
     }
 
-    private void recordInsertedFields(String table, Map<String, Object> inserted) {
-        if (inserted.isEmpty()) {
+    private Connection connection(Invocation invocation) throws Exception {
+        return ((Executor) invocation.getTarget()).getTransaction().getConnection();
+    }
+
+    private int totalRows(Connection connection, SqlSupport.ParsedSql parsed, BoundSql boundSql,
+                          Object parameter, int fetched, int fetchLimit) {
+        if (fetched < fetchLimit) {
+            return fetched;
+        }
+        try {
+            int count = SqlSupport.count(connection, parsed, boundSql, parameter);
+            return Math.max(count, fetched);
+        } catch (Exception e) {
+            log.warn("count affected rows failed, table={}", parsed.table, e);
+            return fetched + 1;
+        }
+    }
+
+    private int collectInsert(MappedStatement ms, SqlSupport.ParsedSql parsed, BoundSql boundSql,
+                              Object parameter, DbPlan plan, List<DbRowChange> rows) {
+        List<org.apache.ibatis.mapping.ParameterMapping> mappings = boundSql.getParameterMappings();
+        int columns = parsed.insertColumns.size();
+        if (!parsed.insertValues || columns == 0 || mappings.isEmpty() || mappings.size() % columns != 0) {
+            engine.recordSkipped();
+            return 0;
+        }
+        int totalRows = mappings.size() / columns;
+        int toRead = Math.min(totalRows, plan.getFetchLimit());
+        List<Map<String, Object>> insertedRows = new ArrayList<Map<String, Object>>();
+        for (int row = 0; row < toRead; row++) {
+            Map<String, Object> inserted = new LinkedHashMap<String, Object>();
+            for (int column = 0; column < columns; column++) {
+                org.apache.ibatis.mapping.ParameterMapping mapping = mappings.get(row * columns + column);
+                inserted.put(parsed.insertColumns.get(column),
+                        SqlSupport.resolve(parameter, mapping.getProperty(), boundSql));
+            }
+            insertedRows.add(inserted);
+        }
+        fillGeneratedKeys(ms, boundSql, parameter, insertedRows);
+        for (Map<String, Object> inserted : insertedRows) {
+            rows.add(new DbRowChange(parsed.table, "INSERT", new LinkedHashMap<String, Object>(),
+                    inserted, new LinkedHashMap<String, Object>(inserted)));
+        }
+        return totalRows;
+    }
+
+    private void fillGeneratedKeys(MappedStatement ms, BoundSql boundSql, Object parameter,
+                                   List<Map<String, Object>> rows) {
+        if (rows.isEmpty()) {
             return;
         }
-        DbChanges.RowDiff diff = new DbChanges.RowDiff();
-        diff.setOriginal(null);
-        diff.setUpdate(inserted);
-        DbChangeScope.record(table, diff);
+        String[] keyProperties = ms.getKeyProperties();
+        if (keyProperties == null || keyProperties.length == 0) {
+            return;
+        }
+        String[] keyColumns = ms.getKeyColumns();
+        for (int i = 0; i < keyProperties.length; i++) {
+            String keyProperty = keyProperties[i];
+            if (keyProperty == null || keyProperty.trim().isEmpty()) {
+                continue;
+            }
+            String column = keyColumns != null && i < keyColumns.length
+                    && keyColumns[i] != null && !keyColumns[i].trim().isEmpty()
+                    ? keyColumns[i].trim() : lastSegment(keyProperty);
+            Object value = SqlSupport.resolve(parameter, keyProperty, boundSql);
+            if (value == null) {
+                continue;
+            }
+            if (value instanceof Collection && ((Collection<?>) value).size() == rows.size() && rows.size() > 1) {
+                int index = 0;
+                for (Object item : (Collection<?>) value) {
+                    putIfMissing(rows.get(index++), column, item);
+                }
+            } else if (rows.size() == 1) {
+                putIfMissing(rows.get(0), column, value);
+            }
+        }
+    }
+
+    private void putIfMissing(Map<String, Object> row, String column, Object value) {
+        if (value == null) {
+            return;
+        }
+        if (!row.containsKey(column) || row.get(column) == null) {
+            row.put(column, value);
+        }
+    }
+
+    private String lastSegment(String property) {
+        int dot = property.lastIndexOf('.');
+        return dot >= 0 ? property.substring(dot + 1) : property;
     }
 
     private Map<String, Object> queryUpdated(Connection connection, SqlSupport.ParsedSql parsed,
-                                             Map<String, Object> original, DbLogTableConfig tableConfig) {
-        String primaryKey = tableConfig.getPrimaryKey();
-        Object id = original.get(primaryKey);
+                                             Map<String, Object> original, String primaryKey) {
+        Object id = valueIgnoreCase(original, primaryKey);
         if (id != null) {
             return SqlSupport.queryById(connection, parsed.table, primaryKey, id);
         }
         Map<String, Object> locator = new LinkedHashMap<String, Object>(original);
         for (String column : parsed.updateColumns) {
-            locator.remove(column);
+            removeIgnoreCase(locator, column);
         }
         return SqlSupport.queryByRow(connection, parsed.table, locator);
     }
 
+    private Object valueIgnoreCase(Map<String, Object> row, String column) {
+        if (row == null || column == null) {
+            return null;
+        }
+        if (row.containsKey(column)) {
+            return row.get(column);
+        }
+        for (Map.Entry<String, Object> entry : row.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(column)) {
+                return entry.getValue();
+            }
+        }
+        return null;
+    }
+
+    private void removeIgnoreCase(Map<String, Object> map, String column) {
+        if (column == null) {
+            return;
+        }
+        map.remove(column);
+        List<String> matched = new ArrayList<String>();
+        for (String key : map.keySet()) {
+            if (key != null && key.equalsIgnoreCase(column)) {
+                matched.add(key);
+            }
+        }
+        for (String key : matched) {
+            map.remove(key);
+        }
+    }
+
     private Map<String, Object> changedColumns(String table, Map<String, Object> original,
-                                               Map<String, Object> updated) {
+                                               Map<String, Object> updated, DbPlan plan) {
         Map<String, Object> changed = new LinkedHashMap<String, Object>();
-        DbLogTableConfig tableConfig = DbChangeScope.options(table);
         for (Map.Entry<String, Object> entry : original.entrySet()) {
             String column = entry.getKey();
             DbValueComparator comparator = comparators.get(table, column);
             if (comparator == null) {
-                Object now = updated.get(column);
+                Object now = valueIgnoreCase(updated, column);
                 if (!DbValueComparators.defaultEquals(entry.getValue(), now)) {
                     changed.put(column, now);
                 }
@@ -193,7 +323,7 @@ public class MybatisDbChangeInterceptor implements Interceptor {
             Set<String> fields;
             try {
                 fields = comparator.compare(new DbValueContext(
-                        table, column, original, updated, DbChangeScope.currentMethod(), tableConfig));
+                        table, column, original, updated, plan.getTableConfig()));
             } catch (RuntimeException e) {
                 log.warn("db value comparator failed, table={}, column={}", table, column, e);
                 fields = Collections.singleton(column);
@@ -205,15 +335,27 @@ public class MybatisDbChangeInterceptor implements Interceptor {
                 if (field == null || field.trim().isEmpty()) {
                     continue;
                 }
-                if (!updated.containsKey(field)) {
+                if (!containsIgnoreCase(updated, field)) {
                     log.warn("db value comparator returned unknown column, table={}, column={}, field={}",
                             table, column, field);
                     continue;
                 }
-                changed.put(field, updated.get(field));
+                changed.put(field, valueIgnoreCase(updated, field));
             }
         }
         return changed;
+    }
+
+    private boolean containsIgnoreCase(Map<String, Object> row, String column) {
+        if (row.containsKey(column)) {
+            return true;
+        }
+        for (String key : row.keySet()) {
+            if (key != null && key.equalsIgnoreCase(column)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean isBatchExecutor(Object executor) {

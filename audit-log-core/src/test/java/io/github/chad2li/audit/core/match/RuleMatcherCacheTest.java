@@ -39,8 +39,7 @@ class RuleMatcherCacheTest {
         rule.setItemId(10L);
         rule.setPriority(1);
         rule.setTargetType(AuditRule.TargetType.METHOD);
-        rule.setClassPattern("com.demo.*Service");
-        rule.setMethodPattern("update*");
+        rule.setConditionJson("{\"classPattern\":\"com.demo.*Service\",\"methodPattern\":\"update*\"}");
         rule.setEnabled(true);
         return new DefaultAuditSnapshot(1L, Collections.singletonList(rule),
                 Collections.<String, List<AuditRule>>emptyMap(), items);
