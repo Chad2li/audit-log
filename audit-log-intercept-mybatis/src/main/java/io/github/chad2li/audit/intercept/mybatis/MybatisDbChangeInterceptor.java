@@ -50,6 +50,10 @@ public class MybatisDbChangeInterceptor implements Interceptor {
         if (ms == null) {
             return invocation.proceed();
         }
+        if (!DbChangeScope.active()) {
+            // 没有作用域就不可能产生 dbDiff，不解析语句，避免解析失败影响业务写入
+            return invocation.proceed();
+        }
         BoundSql boundSql = ms.getBoundSql(parameter);
         SqlSupport.ParsedSql parsed = SqlSupport.parse(boundSql.getSql());
         if (parsed.table == null || !DbChangeScope.allows(parsed.table)) {

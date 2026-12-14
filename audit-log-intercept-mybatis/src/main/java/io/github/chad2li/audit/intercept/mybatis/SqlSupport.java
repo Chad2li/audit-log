@@ -10,11 +10,13 @@ import org.apache.ibatis.mapping.BoundSql;
 import org.apache.ibatis.mapping.ParameterMapping;
 import org.apache.ibatis.reflection.MetaObject;
 
+import java.lang.reflect.InvocationTargetException;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,10 +34,18 @@ final class SqlSupport {
         List<String> updateColumns = new ArrayList<String>();
     }
 
+    interface StatementParser {
+        Statement parse(String sql) throws Exception;
+    }
+
     static ParsedSql parse(String sql) {
+        return parse(sql, CCJSqlParserUtil::parse);
+    }
+
+    static ParsedSql parse(String sql, StatementParser parser) {
         ParsedSql parsed = new ParsedSql();
         try {
-            Statement statement = CCJSqlParserUtil.parse(sql);
+            Statement statement = parser.parse(sql);
             if (statement instanceof Update) {
                 Update update = (Update) statement;
                 parsed.table = update.getTable() == null ? null : update.getTable().getName();
@@ -46,10 +56,8 @@ final class SqlSupport {
                     }
                 }
                 int offset = countPlaceholders(String.valueOf(update.getJoins()));
-                if (update.getUpdateSets() != null) {
-                    for (net.sf.jsqlparser.statement.update.UpdateSet set : update.getUpdateSets()) {
-                        offset += countPlaceholders(String.valueOf(set.getExpressions()));
-                    }
+                for (Object set : iterable(invoke(update, "getUpdateSets"))) {
+                    offset += countPlaceholders(String.valueOf(invoke(set, "getExpressions", "getValues")));
                 }
                 parsed.whereParamOffset = offset;
             } else if (statement instanceof Delete) {
@@ -60,18 +68,63 @@ final class SqlSupport {
             } else if (statement instanceof Insert) {
                 Insert insert = (Insert) statement;
                 parsed.table = insert.getTable() == null ? null : insert.getTable().getName();
-                parsed.insertValues = insert.getItemsList() != null;
-                if (insert.getColumns() != null) {
-                    for (Column column : insert.getColumns()) {
-                        parsed.insertColumns.add(column.getColumnName());
-                    }
+                parsed.insertValues = insertValues(insert);
+                for (Object column : iterable(invoke(insert, "getColumns"))) {
+                    parsed.insertColumns.add(((Column) column).getColumnName());
                 }
             }
             parsed.whereParamCount = countPlaceholders(parsed.where);
-        } catch (Exception e) {
+        } catch (Exception | LinkageError e) {
+            // 解析失败（含 jsqlparser 版本不匹配导致的 NoSuchMethodError）时按未识别表处理，
+            // 由拦截器放行原语句，而不是让业务写入失败
             parsed.table = null;
         }
         return parsed;
+    }
+
+    /**
+     * INSERT 是否为 VALUES 形式。4.x 由 {@code getItemsList()} 体现，5.x 改名为
+     * {@code getValues()}，且 5.x 对 INSERT ... SELECT 调用它会抛 {@link ClassCastException}，
+     * 这说明 select 不是 Values，按非 VALUES 形式处理。
+     */
+    private static boolean insertValues(Insert insert) throws Exception {
+        if (invoke(insert, "getItemsList") != null) {
+            return true;
+        }
+        try {
+            return invoke(insert, "getValues") != null;
+        } catch (ClassCastException e) {
+            return false;
+        }
+    }
+
+    /**
+     * 按名称反射调用目标对象上的无参方法，依次尝试候选名，都不存在时返回 {@code null}。
+     * jsqlparser 4.x 与 5.x 之间部分方法被改名或换了返回类型，而返回类型属于方法描述符，
+     * 编译期绑定后换版本运行会抛 {@link NoSuchMethodError}，所以这些调用不产生编译期绑定。
+     */
+    private static Object invoke(Object target, String... names) throws Exception {
+        for (String name : names) {
+            try {
+                return target.getClass().getMethod(name).invoke(target);
+            } catch (NoSuchMethodException e) {
+                // 当前版本没有这个方法，尝试下一个候选名
+            } catch (InvocationTargetException e) {
+                Throwable cause = e.getCause();
+                if (cause instanceof RuntimeException) {
+                    throw (RuntimeException) cause;
+                }
+                if (cause instanceof Error) {
+                    throw (Error) cause;
+                }
+                throw e;
+            }
+        }
+        return null;
+    }
+
+    private static Iterable<?> iterable(Object value) {
+        return value instanceof Iterable ? (Iterable<?>) value : Collections.emptyList();
     }
 
     /** 统计 SQL 片段中的占位符个数，忽略单/双引号字符串字面量里的 ?。 */

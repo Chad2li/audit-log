@@ -1,5 +1,6 @@
 package io.github.chad2li.audit.intercept.mybatis;
 
+import net.sf.jsqlparser.statement.Statement;
 import org.apache.ibatis.mapping.BoundSql;
 import org.apache.ibatis.mapping.ParameterMapping;
 import org.apache.ibatis.session.Configuration;
@@ -14,8 +15,64 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SqlSupportTest {
+
+    @Test
+    void parseReadsInsertValuesForm() {
+        SqlSupport.ParsedSql parsed = SqlSupport.parse("INSERT INTO t_user (id, name) VALUES (?, ?)");
+
+        assertEquals("t_user", parsed.table);
+        assertTrue(parsed.insertValues);
+        assertEquals(Arrays.asList("id", "name"), parsed.insertColumns);
+    }
+
+    @Test
+    void parseReadsInsertSelectAsNonValuesForm() {
+        SqlSupport.ParsedSql parsed = SqlSupport.parse(
+                "INSERT INTO t_user (id, name) SELECT id, name FROM t_old");
+
+        assertEquals("t_user", parsed.table);
+        assertFalse(parsed.insertValues);
+        assertEquals(Arrays.asList("id", "name"), parsed.insertColumns);
+    }
+
+    @Test
+    void parseCountsSetClausePlaceholdersForWhereOffset() {
+        SqlSupport.ParsedSql parsed = SqlSupport.parse(
+                "UPDATE t_user SET name = ?, age = ? WHERE id = ?");
+
+        assertEquals("t_user", parsed.table);
+        assertEquals("id = ?", parsed.where);
+        assertEquals(2, parsed.whereParamOffset);
+        assertEquals(1, parsed.whereParamCount);
+    }
+
+    @Test
+    void parseReadsDelete() {
+        SqlSupport.ParsedSql parsed = SqlSupport.parse("DELETE FROM t_user WHERE id = ?");
+
+        assertEquals("t_user", parsed.table);
+        assertEquals("id = ?", parsed.where);
+        assertEquals(0, parsed.whereParamOffset);
+        assertEquals(1, parsed.whereParamCount);
+    }
+
+    @Test
+    void parseYieldsNoTableWhenParserFailsWithLinkageError() {
+        SqlSupport.ParsedSql parsed = SqlSupport.parse("INSERT INTO t_user (id) VALUES (?)",
+                new SqlSupport.StatementParser() {
+                    @Override
+                    public Statement parse(String sql) {
+                        throw new NoSuchMethodError("Insert.getItemsList()");
+                    }
+                });
+
+        assertNull(parsed.table);
+    }
 
     @Test
     void bindsWhereParametersAfterSetClauseWhenLimitFollows() throws Exception {

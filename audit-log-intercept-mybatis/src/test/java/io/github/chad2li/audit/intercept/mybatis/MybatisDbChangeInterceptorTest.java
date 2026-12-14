@@ -270,6 +270,45 @@ class MybatisDbChangeInterceptorTest {
     }
 
     @Test
+    void noActiveScopeResolvesNoBoundSql() throws Throwable {
+        final java.util.concurrent.atomic.AtomicInteger boundSqlCalls =
+                new java.util.concurrent.atomic.AtomicInteger();
+        final Configuration configuration = new Configuration();
+        org.apache.ibatis.mapping.SqlSource sqlSource = new org.apache.ibatis.mapping.SqlSource() {
+            @Override
+            public org.apache.ibatis.mapping.BoundSql getBoundSql(Object parameterObject) {
+                boundSqlCalls.incrementAndGet();
+                return new org.apache.ibatis.mapping.BoundSql(configuration, "INSERT INTO t_user(id) VALUES (?)",
+                        Collections.singletonList(
+                                new org.apache.ibatis.mapping.ParameterMapping.Builder(
+                                        configuration, "id", Long.class).build()),
+                        parameterObject);
+            }
+        };
+        MappedStatement statement = new MappedStatement.Builder(configuration, "test.insert",
+                sqlSource, org.apache.ibatis.mapping.SqlCommandType.INSERT).build();
+        final java.util.concurrent.atomic.AtomicInteger updates =
+                new java.util.concurrent.atomic.AtomicInteger();
+        Executor executor = (Executor) java.lang.reflect.Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[]{Executor.class},
+                (proxy, method, args) -> {
+                    if ("update".equals(method.getName())) {
+                        updates.incrementAndGet();
+                        return 1;
+                    }
+                    throw new UnsupportedOperationException(method.getName());
+                });
+        Invocation invocation = new Invocation(executor,
+                Executor.class.getMethod("update", MappedStatement.class, Object.class),
+                new Object[]{statement, new java.util.HashMap<String, Object>()});
+
+        assertEquals(1, new MybatisDbChangeInterceptor().intercept(invocation));
+        assertEquals(1, updates.get());
+        assertEquals(0, boundSqlCalls.get(),
+                "without an active scope no dbDiff can be recorded, so the statement must not be parsed");
+    }
+
+    @Test
     void batchExecutorIsReportedAsSkippedInsteadOfSilentEmptyDiff() {
         seed(1L, "alice", 20);
         SqlSession batchSession = factory.openSession(org.apache.ibatis.session.ExecutorType.BATCH);

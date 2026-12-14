@@ -47,6 +47,11 @@ public final class DbChangeScope {
         SCOPES.get().push(new Scope(method, configs));
     }
 
+    /** 当前线程是否存在已开启的作用域；没有时拦截器不应解析任何语句。 */
+    public static boolean active() {
+        return !SCOPES.get().isEmpty();
+    }
+
     public static boolean allows(String table) {
         Scope scope = SCOPES.get().peek();
         return scope != null && scope.configs.containsKey(table);

@@ -27,19 +27,19 @@
 <dependency>
   <groupId>io.github.chad2li</groupId>
   <artifactId>audit-log-spring-boot-starter</artifactId>
-  <version>1.2.0</version>
+  <version>1.2.1</version>
 </dependency>
 <!-- 存储实现必须显式引入且只引入一个：storage-db 或 storage-es7/es8 -->
 <dependency>
   <groupId>io.github.chad2li</groupId>
   <artifactId>audit-log-storage-db</artifactId>
-  <version>1.2.0</version>
+  <version>1.2.1</version>
 </dependency>
 <!-- 需要表级变更采集时 -->
 <dependency>
   <groupId>io.github.chad2li</groupId>
   <artifactId>audit-log-intercept-mybatis</artifactId>
-  <version>1.2.0</version>
+  <version>1.2.1</version>
 </dependency>
 ```
 
@@ -86,13 +86,13 @@ public class UserService {
 <dependency>
   <groupId>io.github.chad2li</groupId>
   <artifactId>audit-log-spring-boot-starter</artifactId>
-  <version>1.2.0</version>
+  <version>1.2.1</version>
 </dependency>
 <!-- 7.x 选 es7，8.x 选 es8，不要同时引入 -->
 <dependency>
   <groupId>io.github.chad2li</groupId>
   <artifactId>audit-log-storage-es7</artifactId>
-  <version>1.2.0</version>
+  <version>1.2.1</version>
 </dependency>
 ```
 
