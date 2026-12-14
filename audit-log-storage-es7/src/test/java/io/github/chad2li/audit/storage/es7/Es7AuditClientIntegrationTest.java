@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.util.Collections;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -79,6 +80,23 @@ class Es7AuditClientIntegrationTest {
         AuditEvent event = new AuditEvent();
         event.setEventId(EVENT_ID);
         event.setTitle("es7-it");
+        event.setTargetType(AuditEvent.TARGET_TYPE_DB);
+        event.setContentSchemaVersion(2);
+        java.util.Map<String, Object> keys = new java.util.LinkedHashMap<String, Object>();
+        keys.put("id", 42L);
+        keys.put("user_code", "U001");
+        event.setTargetKeyJson(keys);
+        java.util.Map<String, Object> content = new java.util.LinkedHashMap<String, Object>();
+        content.put("table", "t_user");
+        content.put("operation", "UPDATE");
+        java.util.Map<String, Object> original = new java.util.LinkedHashMap<String, Object>();
+        original.put("id", 42L);
+        original.put("name", "张三");
+        java.util.Map<String, Object> update = new java.util.LinkedHashMap<String, Object>();
+        update.put("name", "李四");
+        content.put("original", original);
+        content.put("update", update);
+        event.setContentJson(content);
         event.setCreatedAt(System.currentTimeMillis() - 200L * 86400000L);
 
         store.write(Collections.singletonList(event));
@@ -88,6 +106,15 @@ class Es7AuditClientIntegrationTest {
         assertTrue(written.isExists());
         assertEquals(EVENT_ID, written.getSourceAsMap().get("eventId"));
         assertEquals("es7-it", written.getSourceAsMap().get("title"));
+        assertEquals("DB", written.getSourceAsMap().get("targetType"));
+        assertEquals(Integer.valueOf(2), written.getSourceAsMap().get("contentSchemaVersion"));
+        Map<?, ?> storedKeys = (Map<?, ?>) written.getSourceAsMap().get("targetKeyJson");
+        assertEquals(42L, ((Number) storedKeys.get("id")).longValue());
+        assertEquals("U001", storedKeys.get("user_code"));
+        Map<?, ?> storedContent = (Map<?, ?>) written.getSourceAsMap().get("contentJson");
+        assertEquals("t_user", storedContent.get("table"));
+        assertEquals("UPDATE", storedContent.get("operation"));
+        assertEquals("李四", ((Map<?, ?>) storedContent.get("update")).get("name"));
 
         event.setTitle("es7-it-rewrite");
         store.write(Collections.singletonList(event));

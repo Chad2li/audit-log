@@ -1,6 +1,7 @@
 package io.github.chad2li.audit.core.dispatch;
 
 import io.github.chad2li.audit.core.model.AuditEvent;
+import io.github.chad2li.audit.core.spi.AuditExecutor;
 import io.github.chad2li.audit.core.spi.AuditFailureHandler;
 import io.github.chad2li.audit.core.spi.AuditMetrics;
 import io.github.chad2li.audit.core.spi.AuditStore;
@@ -125,6 +126,48 @@ class AsyncAuditDispatcherTest {
         dispatcher.shutdown(3000);
 
         assertTrue(attempts.get() >= 2, "consumer must survive a throwing failure handler");
+    }
+
+    @Test
+    void customExecutorCanPropagateThreadContextAndReceivesShutdown() {
+        final ThreadLocal<String> context = new ThreadLocal<String>();
+        final java.util.concurrent.atomic.AtomicReference<String> seen =
+                new java.util.concurrent.atomic.AtomicReference<String>();
+        final AtomicInteger shutdownCalls = new AtomicInteger();
+        final AuditExecutor executor = new AuditExecutor() {
+            private volatile Thread thread;
+            @Override public void execute(Runnable task) {
+                thread = new Thread(new Runnable() {
+                    @Override public void run() {
+                        context.set("trace-1");
+                        task.run();
+                    }
+                }, "custom-audit-executor");
+                thread.setDaemon(true);
+                thread.start();
+            }
+            @Override public void shutdown(long timeoutMillis) {
+                shutdownCalls.incrementAndGet();
+                Thread current = thread;
+                if (current != null) {
+                    current.interrupt();
+                }
+            }
+        };
+        final List<AuditEvent> stored = Collections.synchronizedList(new ArrayList<AuditEvent>());
+        AuditStore store = new AuditStore() {
+            @Override public void write(List<AuditEvent> events) {
+                seen.set(context.get());
+                stored.addAll(events);
+            }
+        };
+        AsyncAuditDispatcher dispatcher = new AsyncAuditDispatcher(10, 1, store, null,
+                OverflowPolicy.BLOCK, 200L, null, executor);
+        dispatcher.dispatch(new AuditEvent());
+        dispatcher.shutdown(3000);
+        assertEquals("trace-1", seen.get());
+        assertEquals(1, stored.size());
+        assertEquals(1, shutdownCalls.get());
     }
 
     @Test

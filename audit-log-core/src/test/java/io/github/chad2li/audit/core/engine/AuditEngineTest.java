@@ -8,15 +8,13 @@ import io.github.chad2li.audit.core.model.AuditItem;
 import io.github.chad2li.audit.core.model.AuditRule;
 import io.github.chad2li.audit.core.model.AuditSubject;
 import io.github.chad2li.audit.core.model.MethodInfo;
+import io.github.chad2li.audit.core.snapshot.DefaultAuditSnapshot;
 import io.github.chad2li.audit.core.snapshot.SnapshotManager;
+import io.github.chad2li.audit.core.spel.SpelSandbox;
 import io.github.chad2li.audit.core.spi.AuditConfigSource;
 import io.github.chad2li.audit.core.spi.AuditContextProvider;
 import io.github.chad2li.audit.core.spi.AuditInvocation;
 import io.github.chad2li.audit.core.spi.AuditSnapshot;
-import io.github.chad2li.audit.core.spi.DbChangeSource;
-import io.github.chad2li.audit.core.spi.DbChanges;
-import io.github.chad2li.audit.core.spi.DbLogTableConfig;
-import io.github.chad2li.audit.core.spel.SpelSandbox;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -25,10 +23,11 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AuditEngineTest {
     static class User {
@@ -43,11 +42,18 @@ class AuditEngineTest {
         item.setModule("用户中心"); item.setTitleSpel(title);
         return item;
     }
-    private AuditRule rule(long id, String code, long itemId, int priority, String before, String collect) {
+
+    private String methodCondition(String condition) {
+        return "{\"classPattern\":\"com.demo.UserService\",\"methodPattern\":\"update*\""
+                + (condition == null ? "" : ",\"condition\":" + quote(condition)) + "}";
+    }
+
+    private AuditRule rule(long id, String code, long itemId, int priority, String condition, String collect) {
         AuditRule rule = new AuditRule();
         rule.setId(id); rule.setRuleCode(code); rule.setItemId(itemId); rule.setPriority(priority);
-        rule.setClassPattern("com.demo.UserService"); rule.setMethodPattern("update*");
-        rule.setConditionSpelBefore(before); rule.setCollectJson(collect);
+        rule.setTargetType(AuditRule.TargetType.METHOD);
+        rule.setConditionJson(methodCondition(condition));
+        rule.setCollectJson(collect);
         return rule;
     }
 
@@ -57,28 +63,13 @@ class AuditEngineTest {
         });
     }
 
-    private AuditEngine engine(List<AuditRule> rules, Map<Long, AuditItem> items, List<AuditEvent> events,
-                               DbChangeSource dbChangeSource) {
-        return engine(rules, items, new AuditDispatcher() {
-            @Override public void dispatch(AuditEvent event) { events.add(event); }
-        }, dbChangeSource);
-    }
-
     private AuditEngine engine(List<AuditRule> rules, Map<Long, AuditItem> items, AuditDispatcher dispatcher) {
-        return engine(rules, items, dispatcher, null);
+        return engine(rules, items, dispatcher, subject());
     }
 
     private AuditEngine engine(List<AuditRule> rules, Map<Long, AuditItem> items, AuditDispatcher dispatcher,
-                               DbChangeSource dbChangeSource) {
-        AuditSubject subject = new AuditSubject();
-        subject.setTenantId("");
-        subject.setOperatorName("李四");
-        return engine(rules, items, dispatcher, dbChangeSource, subject);
-    }
-
-    private AuditEngine engine(List<AuditRule> rules, Map<Long, AuditItem> items, AuditDispatcher dispatcher,
-                               DbChangeSource dbChangeSource, final AuditSubject subject) {
-        final AuditSnapshot snapshot = new io.github.chad2li.audit.core.snapshot.DefaultAuditSnapshot(
+                               final AuditSubject subject) {
+        final AuditSnapshot snapshot = new DefaultAuditSnapshot(
                 1, rules, Collections.<String, List<AuditRule>>emptyMap(), items);
         AuditConfigSource source = new AuditConfigSource() {
             @Override public String name() { return "test"; }
@@ -91,8 +82,15 @@ class AuditEngineTest {
         AuditContextProvider provider = new AuditContextProvider() {
             @Override public AuditSubject current() { return subject; }
         };
-        return new AuditEngine(manager, new RuleMatcher(), sandbox, collect, render, provider, dbChangeSource,
-                dispatcher, DeliveryPolicy.ALWAYS, null);
+        AuditEventPublisher publisher = new AuditEventPublisher(dispatcher, DeliveryPolicy.ALWAYS);
+        return new AuditEngine(manager, new RuleMatcher(), sandbox, collect, render, provider, publisher, null);
+    }
+
+    private AuditSubject subject() {
+        AuditSubject subject = new AuditSubject();
+        subject.setTenantId("");
+        subject.setOperatorName("李四");
+        return subject;
     }
 
     private MethodInfo method() {
@@ -131,17 +129,19 @@ class AuditEngineTest {
         assertEquals("B", events.get(0).getItemCode());
         assertEquals("张三登录", events.get(0).getTitle());
         assertEquals("用户中心", events.get(0).getModule());
+        assertEquals(AuditEvent.TARGET_TYPE_METHOD, events.get(0).getTargetType());
+        assertEquals(1, events.get(0).getContentSchemaVersion());
     }
 
     @Test
-    void beforeFalseFallsThroughToNextItem() throws Throwable {
+    void conditionFalseFallsThroughToNextCandidate() throws Throwable {
         Map<Long, AuditItem> items = new HashMap<Long, AuditItem>();
         items.put(10L, item(10, "A", 10, null));
         items.put(20L, item(20, "B", 20, null));
         List<AuditEvent> events = new ArrayList<AuditEvent>();
         AuditEngine engine = engine(Arrays.asList(
-                rule(1, "RA", 10, 1, "false", "{}"),
-                rule(2, "RB", 20, 1, null, "{}")
+                rule(1, "RA", 10, 1, "#result == 'no'", "{}"),
+                rule(2, "RB", 20, 1, "#result == 'ok'", "{}")
         ), items, events);
 
         engine.intercept(invocation("ok", null));
@@ -151,46 +151,73 @@ class AuditEngineTest {
     }
 
     @Test
+    void conditionSeesResultErrorAndMethod() throws Throwable {
+        Map<Long, AuditItem> items = new HashMap<Long, AuditItem>();
+        items.put(10L, item(10, "A", 10, null));
+        List<AuditEvent> events = new ArrayList<AuditEvent>();
+        AuditEngine engine = engine(Collections.singletonList(
+                rule(1, "RA", 10, 1, "#result == 'ok' && #error == null && #method.methodName == 'updateName'", "{}")),
+                items, events);
+        engine.intercept(invocation("ok", null));
+        assertEquals(1, events.size());
+
+        List<AuditEvent> failedEvents = new ArrayList<AuditEvent>();
+        AuditEngine failing = engine(Collections.singletonList(
+                rule(1, "RA", 10, 1, "#error != null && #result == null", "{}")), items, failedEvents);
+        assertThrows(IllegalStateException.class,
+                () -> failing.intercept(invocation(null, new IllegalStateException("boom"))));
+        assertEquals(1, failedEvents.size());
+        assertEquals(AuditEvent.Status.FAILED, failedEvents.get(0).getStatus());
+    }
+
+    @Test
     void businessExceptionStillProducesFailedEventAndIsRethrown() {
         Map<Long, AuditItem> items = new HashMap<Long, AuditItem>();
         items.put(10L, item(10, "A", 10, null));
         List<AuditEvent> events = new ArrayList<AuditEvent>();
         AuditEngine engine = engine(Collections.singletonList(rule(1, "RA", 10, 1, null, "{}")), items, events);
 
-        assertThrows(IllegalStateException.class,
+        IllegalStateException thrown = assertThrows(IllegalStateException.class,
                 () -> engine.intercept(invocation(null, new IllegalStateException("boom"))));
+        assertEquals("boom", thrown.getMessage());
         assertEquals(1, events.size());
         assertEquals(AuditEvent.Status.FAILED, events.get(0).getStatus());
     }
 
     @Test
-    void dbLogTableConfigsArePassedToChangeSourceWithMethod() throws Throwable {
-        final Map<String, DbLogTableConfig>[] begun = new Map[1];
-        final MethodInfo[] begunMethod = new MethodInfo[1];
-        DbChangeSource source = new DbChangeSource() {
-            @Override public boolean supports(MethodInfo method) { return true; }
-            @Override public void begin(MethodInfo method, Set<String> tables) {
-                throw new AssertionError("map overload expected");
-            }
-            @Override public void begin(MethodInfo method, Map<String, DbLogTableConfig> tables) {
-                begun[0] = tables;
-                begunMethod[0] = method;
-            }
-            @Override public DbChanges drain(MethodInfo method) { return new DbChanges(); }
-        };
+    void methodTargetKeysAreEvaluatedWithCollect() throws Throwable {
         Map<Long, AuditItem> items = new HashMap<Long, AuditItem>();
         items.put(10L, item(10, "A", 10, null));
-        AuditEngine engine = engine(Collections.singletonList(rule(1, "RA", 10, 1, null,
-                "{\"dbLog\":{\"t_user\":{\"primaryKey\":\"uid\",\"maxRows\":2}}}")), items,
-                new AuditDispatcher() {
-                    @Override public void dispatch(AuditEvent event) { }
-                }, source);
+        List<AuditEvent> events = new ArrayList<AuditEvent>();
+        String collect = "{\"user.name\":\"#args[0].name\",\"targetKeys\":{"
+                + "\"userName\":\"#args[0].name\",\"label\":\"#collect['user']['name'] + '-key'\","
+                + "\"ignored\":\"#args[99].name\"}}";
+        AuditEngine engine = engine(Collections.singletonList(
+                rule(1, "RA", 10, 1, null, collect)), items, events);
 
         engine.intercept(invocation("ok", null));
 
-        assertEquals("uid", begun[0].get("t_user").getPrimaryKey());
-        assertEquals(2, begun[0].get("t_user").getMaxRows());
-        assertEquals("updateName", begunMethod[0].getMethodName());
+        assertEquals(1, events.size());
+        Map<String, Object> keys = events.get(0).getTargetKeyJson();
+        assertEquals("张三", keys.get("userName"));
+        assertEquals("张三-key", keys.get("label"));
+        assertTrue(!keys.containsKey("ignored"));
+        assertTrue(!events.get(0).getContentJson().containsKey("targetKeys"));
+    }
+
+    @Test
+    void dbRulesAreIgnoredByMethodEngine() throws Throwable {
+        Map<Long, AuditItem> items = new HashMap<Long, AuditItem>();
+        items.put(10L, item(10, "A", 10, null));
+        AuditRule db = rule(1, "RA", 10, 1, null, "{}");
+        db.setTargetType(AuditRule.TargetType.DB);
+        db.setConditionJson("{\"table\":\"t_user\"}");
+        List<AuditEvent> events = new ArrayList<AuditEvent>();
+        AuditEngine engine = engine(Collections.singletonList(db), items, events);
+
+        engine.intercept(invocation("ok", null));
+
+        assertEquals(0, events.size());
     }
 
     @Test
@@ -239,7 +266,7 @@ class AuditEngineTest {
         AuditEngine engine = engine(Collections.singletonList(rule(1, repeat('r', 300), 10, 1, null, "{}")),
                 items, new AuditDispatcher() {
                     @Override public void dispatch(AuditEvent event) { events.add(event); }
-                }, null, subject);
+                }, subject);
 
         engine.intercept(invocation("ok", null));
 
@@ -263,11 +290,16 @@ class AuditEngineTest {
         AuditEngine engine = engine(Collections.singletonList(rule(1, "RA", 10, 1, null, "{}")), items,
                 new AuditDispatcher() {
                     @Override public void dispatch(AuditEvent event) { events.add(event); }
-                }, null, new AuditSubject());
+                }, new AuditSubject());
 
         engine.intercept(invocation("ok", null));
 
         assertEquals("", events.get(0).getTenantId());
+        assertNull(events.get(0).getErrorType());
+    }
+
+    private String quote(String value) {
+        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
 
     private String repeat(char c, int count) {
@@ -276,99 +308,5 @@ class AuditEngineTest {
             value.append(c);
         }
         return value.toString();
-    }
-
-    private Map<Long, AuditItem> dbLogItems() {
-        Map<Long, AuditItem> items = new HashMap<Long, AuditItem>();
-        items.put(10L, item(10, "A", 10, null));
-        return items;
-    }
-
-    private AuditRule dbLogRule() {
-        return rule(1, "RA", 10, 1, null, "{\"dbLog\":{\"t_user\":{}}}");
-    }
-
-    @Test
-    void dbChangeSourceSupportsFailureDoesNotBlockBusiness() throws Throwable {
-        DbChangeSource source = new DbChangeSource() {
-            @Override public boolean supports(MethodInfo method) {
-                throw new IllegalStateException("supports down");
-            }
-            @Override public void begin(MethodInfo method, Set<String> tables) {
-                throw new AssertionError("begin should not be called");
-            }
-            @Override public void begin(MethodInfo method, Map<String, DbLogTableConfig> tables) {
-                throw new AssertionError("begin should not be called");
-            }
-            @Override public DbChanges drain(MethodInfo method) {
-                throw new AssertionError("drain should not be called");
-            }
-        };
-        List<AuditEvent> events = new ArrayList<AuditEvent>();
-        AuditEngine engine = engine(Collections.singletonList(dbLogRule()), dbLogItems(), events, source);
-
-        assertEquals("ok", engine.intercept(invocation("ok", null)));
-        assertEquals(1, events.size());
-        assertEquals(AuditEvent.Status.SUCCESS, events.get(0).getStatus());
-    }
-
-    @Test
-    void dbChangeSourceBeginFailureDoesNotBlockBusiness() throws Throwable {
-        DbChangeSource source = new DbChangeSource() {
-            @Override public boolean supports(MethodInfo method) { return true; }
-            @Override public void begin(MethodInfo method, Set<String> tables) {
-                throw new AssertionError("map overload expected");
-            }
-            @Override public void begin(MethodInfo method, Map<String, DbLogTableConfig> tables) {
-                throw new IllegalStateException("begin down");
-            }
-            @Override public DbChanges drain(MethodInfo method) {
-                throw new AssertionError("drain should not be called");
-            }
-        };
-        List<AuditEvent> events = new ArrayList<AuditEvent>();
-        AuditEngine engine = engine(Collections.singletonList(dbLogRule()), dbLogItems(), events, source);
-
-        assertEquals("ok", engine.intercept(invocation("ok", null)));
-        assertEquals(1, events.size());
-        assertEquals(AuditEvent.Status.SUCCESS, events.get(0).getStatus());
-    }
-
-    @Test
-    void dbChangeSourceDrainFailureDoesNotMaskBusinessException() {
-        DbChangeSource source = new DbChangeSource() {
-            @Override public boolean supports(MethodInfo method) { return true; }
-            @Override public void begin(MethodInfo method, Set<String> tables) { }
-            @Override public void begin(MethodInfo method, Map<String, DbLogTableConfig> tables) { }
-            @Override public DbChanges drain(MethodInfo method) {
-                throw new IllegalStateException("drain down");
-            }
-        };
-        List<AuditEvent> events = new ArrayList<AuditEvent>();
-        AuditEngine engine = engine(Collections.singletonList(dbLogRule()), dbLogItems(), events, source);
-
-        IllegalStateException thrown = assertThrows(IllegalStateException.class,
-                () -> engine.intercept(invocation(null, new IllegalStateException("boom"))));
-        assertEquals("boom", thrown.getMessage());
-        assertEquals(1, events.size());
-        assertEquals(AuditEvent.Status.FAILED, events.get(0).getStatus());
-    }
-
-    @Test
-    void dbChangeSourceDrainFailureKeepsBusinessResult() throws Throwable {
-        DbChangeSource source = new DbChangeSource() {
-            @Override public boolean supports(MethodInfo method) { return true; }
-            @Override public void begin(MethodInfo method, Set<String> tables) { }
-            @Override public void begin(MethodInfo method, Map<String, DbLogTableConfig> tables) { }
-            @Override public DbChanges drain(MethodInfo method) {
-                throw new IllegalStateException("drain down");
-            }
-        };
-        List<AuditEvent> events = new ArrayList<AuditEvent>();
-        AuditEngine engine = engine(Collections.singletonList(dbLogRule()), dbLogItems(), events, source);
-
-        assertEquals("ok", engine.intercept(invocation("ok", null)));
-        assertEquals(1, events.size());
-        assertEquals(AuditEvent.Status.SUCCESS, events.get(0).getStatus());
     }
 }

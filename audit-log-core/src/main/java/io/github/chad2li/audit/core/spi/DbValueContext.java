@@ -1,7 +1,5 @@
 package io.github.chad2li.audit.core.spi;
 
-import io.github.chad2li.audit.core.model.MethodInfo;
-
 import java.util.Collections;
 import java.util.Map;
 
@@ -14,12 +12,10 @@ public final class DbValueContext {
     private final String column;
     private final Map<String, Object> originalRow;
     private final Map<String, Object> updatedRow;
-    private final MethodInfo method;
     private final DbLogTableConfig tableConfig;
 
     public DbValueContext(String table, String column, Map<String, Object> originalRow,
-                          Map<String, Object> updatedRow, MethodInfo method,
-                          DbLogTableConfig tableConfig) {
+                          Map<String, Object> updatedRow, DbLogTableConfig tableConfig) {
         this.table = table;
         this.column = column;
         this.originalRow = originalRow == null
@@ -28,7 +24,6 @@ public final class DbValueContext {
         this.updatedRow = updatedRow == null
                 ? Collections.<String, Object>emptyMap()
                 : Collections.unmodifiableMap(updatedRow);
-        this.method = method;
         this.tableConfig = tableConfig;
     }
 
@@ -44,8 +39,6 @@ public final class DbValueContext {
     public Object getOriginalValue(String column) { return originalRow.get(column); }
 
     public Object getUpdatedValue(String column) { return updatedRow.get(column); }
-
-    public MethodInfo getMethod() { return method; }
 
     public DbLogTableConfig getTableConfig() { return tableConfig; }
 }

@@ -20,3 +20,18 @@ audit:
     days: 180
   dead-letter:
     path: target/audit-dead-letter.log
+  table-audit:
+    max-rows: 100
+  table-rules:
+    - table: t_order
+      item-code: ORDER_CHANGE
+      module: order
+      title: "'订单变更'"
+      content: "'订单：' + (#collect['update']['order_no'] ?: #collect['original']['order_no'])"
+      operations: [INSERT, UPDATE, DELETE]
+      include-columns: [id, order_no, amount, status]
+      primary-key: id
+      target-keys: [id, order_no]
+      priority: 100
+      item-priority: 100
+      enabled: true

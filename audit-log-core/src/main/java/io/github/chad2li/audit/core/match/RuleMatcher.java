@@ -1,8 +1,10 @@
 package io.github.chad2li.audit.core.match;
 
+import io.github.chad2li.audit.core.config.RuleConfigParser;
 import io.github.chad2li.audit.core.model.AuditItem;
 import io.github.chad2li.audit.core.model.AuditRule;
 import io.github.chad2li.audit.core.model.MethodInfo;
+import io.github.chad2li.audit.core.model.MethodRuleConfig;
 import io.github.chad2li.audit.core.snapshot.CompiledSnapshot;
 import io.github.chad2li.audit.core.spi.AuditSnapshot;
 
@@ -143,21 +145,31 @@ public class RuleMatcher {
      * 未编译快照的回退匹配。生产路径使用 {@link CompiledSnapshot}，不会走到这里。
      */
     public static boolean matches(AuditRule rule, MethodInfo method) {
-        if (!isBlank(rule.getExcludePattern())
-                && (wildcard(rule.getExcludePattern(), method.getClassName())
-                || wildcard(rule.getExcludePattern(), method.getMethodName()))) {
+        MethodRuleConfig config;
+        try {
+            config = RuleConfigParser.parseMethod(rule);
+        } catch (RuntimeException e) {
             return false;
         }
-        if (!isBlank(rule.getClassPattern()) && !wildcard(rule.getClassPattern(), method.getClassName())) {
+        return matches(config, method);
+    }
+
+    public static boolean matches(MethodRuleConfig config, MethodInfo method) {
+        if (!isBlank(config.getExcludePattern())
+                && (wildcard(config.getExcludePattern(), method.getClassName())
+                || wildcard(config.getExcludePattern(), method.getMethodName()))) {
             return false;
         }
-        if (!isBlank(rule.getMethodPattern()) && !wildcard(rule.getMethodPattern(), method.getMethodName())) {
+        if (!isBlank(config.getClassPattern()) && !wildcard(config.getClassPattern(), method.getClassName())) {
             return false;
         }
-        if (!isBlank(rule.getAnnotationPattern())) {
+        if (!isBlank(config.getMethodPattern()) && !wildcard(config.getMethodPattern(), method.getMethodName())) {
+            return false;
+        }
+        if (!isBlank(config.getAnnotationPattern())) {
             boolean found = false;
             for (String annotation : method.getAnnotationNames()) {
-                if (wildcard(rule.getAnnotationPattern(), annotation)) {
+                if (wildcard(config.getAnnotationPattern(), annotation)) {
                     found = true;
                     break;
                 }
@@ -166,7 +178,7 @@ public class RuleMatcher {
                 return false;
             }
         }
-        List<String> argPatterns = rule.getArgsTypePatterns();
+        List<String> argPatterns = config.getArgsTypePatterns();
         if (argPatterns != null && !argPatterns.isEmpty()) {
             List<String> actual = method.getParameterTypeNames();
             if (actual.size() != argPatterns.size()) {
@@ -178,8 +190,8 @@ public class RuleMatcher {
                 }
             }
         }
-        return isBlank(rule.getReturnTypePattern())
-                || wildcard(rule.getReturnTypePattern(), method.getReturnTypeName());
+        return isBlank(config.getReturnTypePattern())
+                || wildcard(config.getReturnTypePattern(), method.getReturnTypeName());
     }
 
     private static boolean isBlank(String value) {

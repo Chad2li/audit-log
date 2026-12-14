@@ -22,8 +22,8 @@ class RuleMatcherTest {
     private AuditRule r(long id, String code, long itemId, int priority) {
         AuditRule rule = new AuditRule();
         rule.setId(id); rule.setRuleCode(code); rule.setItemId(itemId); rule.setPriority(priority);
-        rule.setClassPattern("com.demo.*Service");
-        rule.setMethodPattern("update*");
+        rule.setTargetType(AuditRule.TargetType.METHOD);
+        rule.setConditionJson("{\"classPattern\":\"com.demo.*Service\",\"methodPattern\":\"update*\"}");
         return rule;
     }
     private AuditItem i(long id, String code, int priority) {
@@ -61,7 +61,8 @@ class RuleMatcherTest {
         Map<Long, AuditItem> items = new HashMap<Long, AuditItem>();
         items.put(10L, i(10, "A", 100));
         AuditRule excluded = r(1, "R1", 10, 1);
-        excluded.setExcludePattern("update*");
+        excluded.setConditionJson("{\"classPattern\":\"com.demo.*Service\",\"methodPattern\":\"update*\","
+                + "\"excludePattern\":\"update*\"}");
         assertTrue(matcher.candidates(snapshot(Collections.singletonList(excluded), items), "", method()).isEmpty());
     }
 }

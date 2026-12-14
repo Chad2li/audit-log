@@ -21,6 +21,7 @@ public final class EsAuditDocumentMapper {
         put(source, "itemCode", event.getItemCode());
         put(source, "ruleCode", event.getRuleCode());
         put(source, "module", event.getModule());
+        source.put("targetType", event.getTargetType() == null ? AuditEvent.TARGET_TYPE_METHOD : event.getTargetType());
         put(source, "title", event.getTitle());
         put(source, "content", event.getContent());
         Map<String, Object> contentJson = event.getContentJson();
@@ -35,7 +36,9 @@ public final class EsAuditDocumentMapper {
         put(source, "traceId", event.getTraceId());
         put(source, "requestId", event.getRequestId());
         put(source, "ip", event.getIp());
-        put(source, "targetKey", event.getTargetKey());
+        Map<String, Object> targetKeyJson = event.getTargetKeyJson();
+        source.put("targetKeyJson", targetKeyJson == null
+                ? new LinkedHashMap<String, Object>() : targetKeyJson);
         put(source, "costMs", event.getCostMs());
         put(source, "ruleRevision", event.getRuleRevision());
         put(source, "itemRevision", event.getItemRevision());

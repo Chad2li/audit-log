@@ -163,14 +163,7 @@ public class SnapshotManager {
             field(sb, rule.getItemId());
             field(sb, rule.getPriority());
             field(sb, rule.getTargetType() == null ? null : rule.getTargetType().name());
-            field(sb, rule.getClassPattern());
-            field(sb, rule.getMethodPattern());
-            field(sb, rule.getAnnotationPattern());
-            field(sb, rule.getArgsTypePatterns());
-            field(sb, rule.getReturnTypePattern());
-            field(sb, rule.getExcludePattern());
-            field(sb, rule.getConditionSpelBefore());
-            field(sb, rule.getConditionSpelAfter());
+            field(sb, rule.getConditionJson());
             field(sb, rule.getCollectJson());
             field(sb, rule.isEnabled());
             sb.append('\n');

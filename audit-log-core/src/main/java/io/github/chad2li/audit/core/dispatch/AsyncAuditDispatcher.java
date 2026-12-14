@@ -1,6 +1,7 @@
 package io.github.chad2li.audit.core.dispatch;
 
 import io.github.chad2li.audit.core.model.AuditEvent;
+import io.github.chad2li.audit.core.spi.AuditExecutor;
 import io.github.chad2li.audit.core.spi.AuditFailureHandler;
 import io.github.chad2li.audit.core.spi.AuditMetrics;
 import io.github.chad2li.audit.core.spi.AuditStore;
@@ -14,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 public class AsyncAuditDispatcher implements AuditDispatcher {
@@ -28,18 +30,26 @@ public class AsyncAuditDispatcher implements AuditDispatcher {
     private final int batchSize;
     private final OverflowPolicy overflowPolicy;
     private final long offerTimeoutMillis;
-    private final Thread worker;
+    private final AuditExecutor executor;
+    private final CountDownLatch consumerDone = new CountDownLatch(1);
     private volatile boolean running = true;
 
     public AsyncAuditDispatcher(int capacity, int batchSize, AuditStore store,
                                 AuditFailureHandler failureHandler, OverflowPolicy overflowPolicy) {
         this(capacity, batchSize, store, failureHandler, overflowPolicy,
-                DEFAULT_OFFER_TIMEOUT_MILLIS, null);
+                DEFAULT_OFFER_TIMEOUT_MILLIS, null, new SingleThreadAuditExecutor());
     }
 
     public AsyncAuditDispatcher(int capacity, int batchSize, AuditStore store,
                                 AuditFailureHandler failureHandler, OverflowPolicy overflowPolicy,
                                 long offerTimeoutMillis, AuditMetrics metrics) {
+        this(capacity, batchSize, store, failureHandler, overflowPolicy,
+                offerTimeoutMillis, metrics, new SingleThreadAuditExecutor());
+    }
+
+    public AsyncAuditDispatcher(int capacity, int batchSize, AuditStore store,
+                                AuditFailureHandler failureHandler, OverflowPolicy overflowPolicy,
+                                long offerTimeoutMillis, AuditMetrics metrics, AuditExecutor executor) {
         this.queue = new ArrayBlockingQueue<AuditEvent>(Math.max(1, capacity));
         this.batchSize = Math.max(1, batchSize);
         this.store = store;
@@ -47,11 +57,16 @@ public class AsyncAuditDispatcher implements AuditDispatcher {
         this.metrics = metrics;
         this.overflowPolicy = overflowPolicy == null ? OverflowPolicy.BLOCK : overflowPolicy;
         this.offerTimeoutMillis = Math.max(0L, offerTimeoutMillis);
-        this.worker = new Thread(new Runnable() {
-            @Override public void run() { consume(); }
-        }, "audit-dispatcher");
-        this.worker.setDaemon(true);
-        this.worker.start();
+        this.executor = executor == null ? new SingleThreadAuditExecutor() : executor;
+        this.executor.execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    consume();
+                } finally {
+                    consumerDone.countDown();
+                }
+            }
+        });
     }
 
     @Override
@@ -257,17 +272,20 @@ public class AsyncAuditDispatcher implements AuditDispatcher {
         synchronized (this) {
             running = false;
             try {
-                if (!queue.offer(POISON, timeoutMillis, TimeUnit.MILLISECONDS)) {
-                    worker.interrupt();
-                }
+                queue.offer(POISON, timeoutMillis, TimeUnit.MILLISECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
         }
         try {
-            worker.join(timeoutMillis);
+            consumerDone.await(Math.max(0L, timeoutMillis), TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+        }
+        try {
+            executor.shutdown(Math.max(0L, timeoutMillis));
+        } catch (RuntimeException e) {
+            log.warn("audit executor shutdown failed", e);
         }
         // 工作线程可能已退出而队列里仍有事件；这里兜底排空，并过滤哨兵。
         List<AuditEvent> leftover = new ArrayList<AuditEvent>();

@@ -1,6 +1,24 @@
-# 迁移说明（1.2.0 加固版）
+# 迁移说明
+
+## 2.0.0（非兼容）
+
+2.0 只保留 **METHOD**（业务方法）与 **DB**（表级 INSERT/UPDATE/DELETE）两种规则，单条规则不跨类型；两类规则可在同一应用共存，但产生独立事件。
+
+必须处理：
+
+- **DDL 重建**：按 `audit-log-config-db/src/main/resources/audit-log-mysql.sql` 与 `audit-log-storage-db/src/main/resources/audit-log-storage-mysql.sql` 重建表；`audit_rule` 新增 `target_type/condition_json/collect_json`，删除旧匹配列；`audit_log` 新增 `target_type/title/content/target_key_json`，删除单值 `target_key`。
+- `condition_json`：METHOD 为方法匹配 + 单段 `condition`；DB 为 `{table, operations, condition}`。删除 before/after。
+- `collect_json`：METHOD 删除 `dbLog`，新增可选 `targetKeys` 对象；DB 为 include/ignore/primaryKey/maxRows/targetKeys。删除 `maskColumns`。
+- `@AuditLog`：删除 `conditionBefore/conditionAfter`，新增单个 `condition`。
+- 事务回滚仍由 ALWAYS 策略置 `ROLLED_BACK`；DB 事件与 METHOD 事件共享投递策略。
+- 不再支持“业务方法 + 表 diff 合并到一条日志”；需要时分别声明 METHOD 与 DB 规则。
+
+不提供旧配置解析或数据搬移工具。
+
+## 1.2.0（加固版）
 
 本版本以“装配边界 → 热路径 → 投递可靠性”为主线，包含若干破坏性变更。升级前请逐项确认。
+
 
 ## 1. 存储由依赖决定，starter 不再打包存储
 

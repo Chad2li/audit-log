@@ -16,16 +16,19 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 final class SqlSupport {
+    private static final Pattern SUBQUERY = Pattern.compile("(?is)\\bselect\\b");
+
     private SqlSupport() { }
 
     static final class ParsedSql {
         String table;
+        String unsafeReason;
         String where;
         int whereParamOffset;
         int whereParamCount;
@@ -47,54 +50,190 @@ final class SqlSupport {
         try {
             Statement statement = parser.parse(sql);
             if (statement instanceof Update) {
-                Update update = (Update) statement;
-                parsed.table = update.getTable() == null ? null : update.getTable().getName();
-                parsed.where = update.getWhere() == null ? null : update.getWhere().toString();
-                if (update.getColumns() != null) {
-                    for (Column column : update.getColumns()) {
-                        parsed.updateColumns.add(column.getColumnName());
-                    }
-                }
-                int offset = countPlaceholders(String.valueOf(update.getJoins()));
-                for (Object set : iterable(invoke(update, "getUpdateSets"))) {
-                    offset += countPlaceholders(String.valueOf(invoke(set, "getExpressions", "getValues")));
-                }
-                parsed.whereParamOffset = offset;
+                parseUpdate((Update) statement, parsed);
             } else if (statement instanceof Delete) {
-                Delete delete = (Delete) statement;
-                parsed.table = delete.getTable() == null ? null : delete.getTable().getName();
-                parsed.where = delete.getWhere() == null ? null : delete.getWhere().toString();
-                parsed.whereParamOffset = countPlaceholders(String.valueOf(delete.getJoins()));
+                parseDelete((Delete) statement, parsed);
             } else if (statement instanceof Insert) {
-                Insert insert = (Insert) statement;
-                parsed.table = insert.getTable() == null ? null : insert.getTable().getName();
-                parsed.insertValues = insertValues(insert);
-                for (Object column : iterable(invoke(insert, "getColumns"))) {
-                    parsed.insertColumns.add(((Column) column).getColumnName());
+                parseInsert((Insert) statement, parsed);
+            } else if (statement != null && "Replace".equals(statement.getClass().getSimpleName())) {
+                Object table = invoke(statement, "getTable");
+                if (table != null) {
+                    parsed.table = tableName(table);
                 }
+                parsed.unsafeReason = "replace";
+            }
+            if (parsed.where != null && SUBQUERY.matcher(parsed.where).find()) {
+                markUnsafe(parsed, "subquery");
             }
             parsed.whereParamCount = countPlaceholders(parsed.where);
         } catch (Exception | LinkageError e) {
             // 解析失败（含 jsqlparser 版本不匹配导致的 NoSuchMethodError）时按未识别表处理，
             // 由拦截器放行原语句，而不是让业务写入失败
             parsed.table = null;
+            parsed.unsafeReason = "parse";
         }
         return parsed;
     }
 
+    private static void parseUpdate(Update update, ParsedSql parsed) {
+        parsed.table = update.getTable() == null ? null : update.getTable().getName();
+        if (isNotEmpty(update.getJoins()) || isNotEmpty(invokeNoThrow(update, "getStartJoins"))) {
+            markUnsafe(parsed, "join");
+        }
+        if (update.getLimit() != null) {
+            markUnsafe(parsed, "limit");
+        }
+        if (invokeNoThrow(update, "getFromItem") != null
+                || invokeNoThrow(update, "getSelect") != null
+                || isNotEmpty(invokeNoThrow(update, "getWithItemsList"))) {
+            markUnsafe(parsed, "complex-update");
+        }
+        parsed.where = update.getWhere() == null ? null : update.getWhere().toString();
+        int offset = countPlaceholders(String.valueOf(update.getJoins()));
+        Object sets = invokeNoThrow(update, "getUpdateSets");
+        boolean columnAdded = false;
+        if (sets instanceof Iterable) {
+            for (Object set : (Iterable<?>) sets) {
+                Object cols = invokeNoThrow(set, "getColumns");
+                if (cols instanceof Iterable) {
+                    for (Object col : (Iterable<?>) cols) {
+                        if (col instanceof Column) {
+                            parsed.updateColumns.add(((Column) col).getColumnName());
+                            columnAdded = true;
+                        }
+                    }
+                }
+                String expressions = expressionText(invokeNoThrow(set, "getExpressions"));
+                if (SUBQUERY.matcher(expressions).find()) {
+                    markUnsafe(parsed, "subquery");
+                }
+                offset += countPlaceholders(expressions);
+            }
+        }
+        if (!columnAdded && update.getColumns() != null) {
+            for (Column column : update.getColumns()) {
+                parsed.updateColumns.add(column.getColumnName());
+            }
+        }
+        if (parsed.updateColumns.isEmpty()) {
+            Object exprs = invokeNoThrow(update, "getExpressions");
+            String text = expressionText(exprs);
+            if (SUBQUERY.matcher(text).find()) {
+                markUnsafe(parsed, "subquery");
+            }
+            if (sets == null) {
+                offset += countPlaceholders(text);
+            }
+        }
+        parsed.whereParamOffset = offset;
+    }
+
+    private static void parseDelete(Delete delete, ParsedSql parsed) {
+        parsed.table = delete.getTable() == null ? null : delete.getTable().getName();
+        if (isNotEmpty(delete.getJoins())
+                || delete.getLimit() != null
+                || isNotEmpty(invokeNoThrow(delete, "getTables"))
+                || isNotEmpty(invokeNoThrow(delete, "getUsingList"))
+                || isNotEmpty(invokeNoThrow(delete, "getWithItemsList"))) {
+            markUnsafe(parsed, "complex-delete");
+        }
+        parsed.where = delete.getWhere() == null ? null : delete.getWhere().toString();
+        parsed.whereParamOffset = countPlaceholders(String.valueOf(delete.getJoins()));
+    }
+
+    private static void parseInsert(Insert insert, ParsedSql parsed) {
+        parsed.table = insert.getTable() == null ? null : insert.getTable().getName();
+        Object columns = insert.getColumns();
+        if (columns instanceof Iterable) {
+            for (Object column : (Iterable<?>) columns) {
+                if (column instanceof Column) {
+                    parsed.insertColumns.add(((Column) column).getColumnName());
+                }
+            }
+        }
+        if (parsed.insertColumns.isEmpty()) {
+            markUnsafe(parsed, "insert-without-columns");
+        }
+        Object select = invokeNoThrow(insert, "getSelect");
+        // 4.6 的 VALUES 形式也会通过 getSelect() 返回 Values 对象，因此先判断
+        // 是否 VALUES，再判断是否为 SELECT 形式。
+        boolean values = insertValues(insert);
+        boolean useSelect = !values
+                && (Boolean.TRUE.equals(invokeNoThrow(insert, "isUseSelect")) || select != null);
+        boolean useSet = Boolean.TRUE.equals(invokeNoThrow(insert, "isUseSet"));
+        boolean duplicate = Boolean.TRUE.equals(invokeNoThrow(insert, "isUseDuplicate"));
+        parsed.insertValues = values && !useSelect && !useSet;
+        if (useSelect) {
+            markUnsafe(parsed, "insert-select");
+        } else if (useSet) {
+            markUnsafe(parsed, "insert-set");
+        } else if (!parsed.insertValues) {
+            markUnsafe(parsed, "insert-not-values");
+        }
+        if (duplicate) {
+            markUnsafe(parsed, "on-duplicate-key");
+        }
+        if (isNotEmpty(invokeNoThrow(insert, "getWithItemsList"))) {
+            markUnsafe(parsed, "with");
+        }
+    }
+
+    private static void markUnsafe(ParsedSql parsed, String reason) {
+        if (parsed.unsafeReason == null) {
+            parsed.unsafeReason = reason;
+        }
+    }
+
+    private static boolean isNotEmpty(Object value) {
+        if (value == null) {
+            return false;
+        }
+        if (value instanceof java.util.Collection) {
+            return !((java.util.Collection<?>) value).isEmpty();
+        }
+        return false;
+    }
+
+    private static String expressionText(Object value) {
+        if (value instanceof Iterable) {
+            StringBuilder sb = new StringBuilder();
+            for (Object item : (Iterable<?>) value) {
+                sb.append(String.valueOf(item)).append(' ');
+            }
+            return sb.toString();
+        }
+        return String.valueOf(value);
+    }
+
+    private static String tableName(Object table) {
+        Object name = invokeNoThrow(table, "getName");
+        return name == null ? null : String.valueOf(name);
+    }
+
     /**
-     * INSERT 是否为 VALUES 形式。4.x 由 {@code getItemsList()} 体现，5.x 改名为
-     * {@code getValues()}，且 5.x 对 INSERT ... SELECT 调用它会抛 {@link ClassCastException}，
-     * 这说明 select 不是 Values，按非 VALUES 形式处理。
+     * INSERT 是否为 VALUES 形式。4.6 提供 {@code isUseValues()}，更早的 4.x 由
+     * {@code getItemsList()} 体现，5.x 改名为 {@code getValues()}；各版本方法名
+     * 不一致，因此按候选顺序反射探测。
      */
-    private static boolean insertValues(Insert insert) throws Exception {
-        if (invoke(insert, "getItemsList") != null) {
+    private static boolean insertValues(Insert insert) {
+        if (Boolean.TRUE.equals(invokeNoThrow(insert, "isUseValues"))) {
+            return true;
+        }
+        if (invokeNoThrow(insert, "getItemsList") != null) {
             return true;
         }
         try {
             return invoke(insert, "getValues") != null;
-        } catch (ClassCastException e) {
+        } catch (Exception e) {
             return false;
+        }
+    }
+
+    private static Object invokeNoThrow(Object target, String... names) {
+        try {
+            return invoke(target, names);
+        } catch (Exception | LinkageError e) {
+            return null;
         }
     }
 
@@ -123,10 +262,6 @@ final class SqlSupport {
         return null;
     }
 
-    private static Iterable<?> iterable(Object value) {
-        return value instanceof Iterable ? (Iterable<?>) value : Collections.emptyList();
-    }
-
     /** 统计 SQL 片段中的占位符个数，忽略单/双引号字符串字面量里的 ?。 */
     static int countPlaceholders(String fragment) {
         if (fragment == null) {
@@ -150,12 +285,12 @@ final class SqlSupport {
     }
 
     static List<Map<String, Object>> query(Connection connection, ParsedSql parsed,
-                                           BoundSql boundSql, Object parameter, int maxRows) {
+                                           BoundSql boundSql, Object parameter, int limit) {
         String where = parsed.where;
         String sql = "SELECT * FROM " + parsed.table
                 + (where == null || where.trim().isEmpty() ? "" : " WHERE " + where);
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
-        int fetch = maxRows == Integer.MAX_VALUE ? Integer.MAX_VALUE : maxRows + 1;
+        int fetch = Math.max(1, limit);
         try {
             PreparedStatement ps = connection.prepareStatement(sql);
             try {
