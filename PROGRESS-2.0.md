@@ -26,7 +26,7 @@
 | 16 | 真实 ES7/ES8 逐条比对验证 | 完成 | `bash test-script/test-es.sh` 对 127.0.0.1:9200(7.17.24) 与 127.0.0.1:9201(8.3.3) 均通过；集成测试逐字段断言 eventId/title/targetType/contentSchemaVersion/targetKeyJson(flattened)/contentJson(original/update) 与清理 |
 | 17 | 全量回归 + 对照设计文档遗漏审查 | 完成 | `AUDIT_MYSQL_PASSWORD=... bash test-script/run-all.sh` 22 个脚本全 PASS；逐项核对设计 6.5/7.3/7.4/7.5/7.6/7.8/8.x/10，缺 item、primaryKey 冲突、未知 collect 键、maxRows/超限、事务状态、ES flatten 等均有实现与测试 |
 | 18 | 文档更新 README/design.md | 完成 | README 重写为 2.0（METHOD/DB、target_key_json、maxRows、AuditExecutor、MySQL/ES 验证）；design.md 重写为 2.0 架构；MIGRATION.md 顶部加入 2.0 非兼容说明；删除 dbLog/maskColumns/before-after 旧用法描述 |
-| 19 | git commit + push + deploy + 10 分钟后阿里云拉取验证 | 待开始 | |
+| 19 | git commit + push + deploy + 10 分钟后阿里云拉取验证 | 完成 | commit `478728c` 已推送 gitee 与 github（github SSH 22 端口被网络关闭，改走 `ssh.github.com:443`）；`deploy.sh` 发布成功：Central deployment `11a6234c-c39a-427d-ac59-ddfd7d046621` 已校验并自动发布；10 分钟后验证阿里云：11 个发布模块的 pom/jar/sources/javadoc/pom.asc 全部 200，隔离本地仓库 `mvn dependency:get`（core/config-annotation/autoconfigure/starter/starter3）全部 rc=0，jar sha1 与本地构建一致（core `00dd32b4...` 等）；`audit-log-demo` 按 `excludeArtifacts` 不发布属预期；阿里云部分路径首次 404 为 CDN 负缓存，过期后全部 200 |
 
 ## 计划外发现
 
