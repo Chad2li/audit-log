@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(dirname "$0")/.."
-mvn -o -q -pl audit-log-storage-db -am test
+source "$(dirname "$0")/lib.sh"
+cd_repo_root
+mvn_test audit-log-storage-db

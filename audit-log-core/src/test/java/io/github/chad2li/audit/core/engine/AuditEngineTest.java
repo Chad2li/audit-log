@@ -69,28 +69,18 @@ class AuditEngineTest {
 
     private AuditEngine engine(List<AuditRule> rules, Map<Long, AuditItem> items, AuditDispatcher dispatcher,
                                final AuditSubject subject) {
-        final AuditSnapshot snapshot = new DefaultAuditSnapshot(
-                1, rules, Collections.<String, List<AuditRule>>emptyMap(), items);
-        AuditConfigSource source = new AuditConfigSource() {
-            @Override public String name() { return "test"; }
-            @Override public AuditSnapshot load() { return snapshot; }
-        };
-        SnapshotManager manager = new SnapshotManager(Collections.singletonList(source));
+        AuditSnapshot snapshot = EngineTestSupport.snapshot(1L, rules, items);
+        SnapshotManager manager = EngineTestSupport.manager(snapshot);
         SpelSandbox sandbox = new SpelSandbox();
         CollectEngine collect = new CollectEngine(sandbox, Collections.emptyList());
         RenderEngine render = new RenderEngine(sandbox);
-        AuditContextProvider provider = new AuditContextProvider() {
-            @Override public AuditSubject current() { return subject; }
-        };
+        AuditContextProvider provider = EngineTestSupport.contextProvider(subject);
         AuditEventPublisher publisher = new AuditEventPublisher(dispatcher, DeliveryPolicy.ALWAYS);
         return new AuditEngine(manager, new RuleMatcher(), sandbox, collect, render, provider, publisher, null);
     }
 
     private AuditSubject subject() {
-        AuditSubject subject = new AuditSubject();
-        subject.setTenantId("");
-        subject.setOperatorName("李四");
-        return subject;
+        return EngineTestSupport.subject("", "李四");
     }
 
     private MethodInfo method() {

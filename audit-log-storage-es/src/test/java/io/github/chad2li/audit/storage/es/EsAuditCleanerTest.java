@@ -1,6 +1,7 @@
 package io.github.chad2li.audit.storage.es;
 
 import io.github.chad2li.audit.core.spi.CleanResult;
+import io.github.chad2li.audit.core.spi.CleanupPolicy;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -9,6 +10,7 @@ import java.util.List;
 import java.util.Queue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -25,12 +27,26 @@ class EsAuditCleanerTest {
         public void bulkIndex(String index, List<EsAuditDocument> documents) {
         }
 
+        io.github.chad2li.audit.storage.es.EsDeleteResult detailedResult;
+
         @Override
         public long deleteByCreatedAtBefore(String index, long cutoffEpochMillis, int maxDocs) {
             cutoffs.add(cutoffEpochMillis);
             maxDocsCalls.add(maxDocs);
             Long next = deleteResults.poll();
             return next == null ? 0L : next;
+        }
+
+        @Override
+        public io.github.chad2li.audit.storage.es.EsDeleteResult deleteByCreatedAtBeforeDetailed(
+                String index, long cutoffEpochMillis, int maxDocs) {
+            if (detailedResult != null) {
+                cutoffs.add(cutoffEpochMillis);
+                maxDocsCalls.add(maxDocs);
+                return detailedResult;
+            }
+            return io.github.chad2li.audit.storage.es.EsDeleteResult.deletedOnly(
+                    deleteByCreatedAtBefore(index, cutoffEpochMillis, maxDocs));
         }
 
         @Override
@@ -111,8 +127,52 @@ class EsAuditCleanerTest {
         CleanResult result = cleaner.cleanBefore(System.currentTimeMillis() - DAY, 10);
 
         assertEquals(0, result.getDeleted());
-        assertEquals(1, result.getBatches());
+        assertEquals(0, result.getBatches());
         assertEquals(1, client.maxDocsCalls.size());
+    }
+
+    @Test
+    void policyMaxBatchesMarksTruncated() {
+        ScriptedEsAuditClient client = new ScriptedEsAuditClient();
+        client.deleteResults.add(2L);
+        client.deleteResults.add(2L);
+        client.deleteResults.add(2L);
+        EsAuditCleaner cleaner = cleaner(client, 180, 2);
+
+        CleanResult result = cleaner.cleanBefore(System.currentTimeMillis() - DAY,
+                new CleanupPolicy(2, 2));
+
+        assertEquals(4, result.getDeleted());
+        assertEquals(2, result.getBatches());
+        assertTrue(result.isTruncated());
+        assertEquals(2, client.maxDocsCalls.size());
+    }
+
+    @Test
+    void policyStopsWithoutTruncationWhenBatchNotFull() {
+        ScriptedEsAuditClient client = new ScriptedEsAuditClient();
+        client.deleteResults.add(1L);
+        EsAuditCleaner cleaner = cleaner(client, 180, 2);
+
+        CleanResult result = cleaner.cleanBefore(System.currentTimeMillis() - DAY,
+                new CleanupPolicy(2, 2));
+
+        assertEquals(1, result.getDeleted());
+        assertEquals(1, result.getBatches());
+        assertFalse(result.isTruncated());
+    }
+
+    @Test
+    void detailedResultVersionConflictsMarkTruncated() {
+        ScriptedEsAuditClient client = new ScriptedEsAuditClient();
+        client.detailedResult = new io.github.chad2li.audit.storage.es.EsDeleteResult(3, 1);
+        EsAuditCleaner cleaner = cleaner(client, 180, 10);
+
+        CleanResult result = cleaner.cleanBefore(System.currentTimeMillis() - DAY, 10);
+
+        assertEquals(3, result.getDeleted());
+        assertEquals(1, result.getBatches());
+        assertTrue(result.isTruncated());
     }
 
     @Test

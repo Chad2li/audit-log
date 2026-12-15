@@ -1,5 +1,6 @@
 package io.github.chad2li.audit.core.snapshot;
 
+import io.github.chad2li.audit.core.config.CompiledCollectConfig;
 import io.github.chad2li.audit.core.config.RuleConfigParser;
 import io.github.chad2li.audit.core.match.RuleMatcher;
 import io.github.chad2li.audit.core.model.AuditItem;
@@ -41,6 +42,8 @@ public final class CompiledSnapshot implements AuditSnapshot {
             new IdentityHashMap<AuditRule, DbCollectConfig>();
     private final Map<AuditRule, MethodPatterns> patterns =
             new IdentityHashMap<AuditRule, MethodPatterns>();
+    private final Map<AuditRule, CompiledCollectConfig> methodCollects =
+            new IdentityHashMap<AuditRule, CompiledCollectConfig>();
     private boolean hasEnabledDbRules;
     private final int tenantViewLimit;
     private final Map<String, AuditSnapshot> tenantViews;
@@ -86,6 +89,10 @@ public final class CompiledSnapshot implements AuditSnapshot {
         return dbCollects.get(rule);
     }
 
+    public CompiledCollectConfig methodCollect(AuditRule rule) {
+        return methodCollects.get(rule);
+    }
+
     @Override
     public AuditSnapshot forTenant(String tenantId) {
         String tid = tenantId == null ? "" : tenantId;
@@ -94,7 +101,7 @@ public final class CompiledSnapshot implements AuditSnapshot {
             if (cached != null) {
                 return cached;
             }
-            AuditSnapshot computed = delegate.forTenant(tid);
+            AuditSnapshot computed = SnapshotCompiler.forTenant(delegate, tid);
             if (tenantViewLimit > 0) {
                 tenantViews.put(tid, computed);
                 while (tenantViews.size() > tenantViewLimit) {
@@ -156,6 +163,7 @@ public final class CompiledSnapshot implements AuditSnapshot {
                 MethodRuleConfig method = RuleConfigParser.parseMethod(rule);
                 RuleConfigParser.validateMethodCollect(rule);
                 methodConfigs.put(rule, method);
+                methodCollects.put(rule, CompiledCollectConfig.parse(rule.getCollectJson(), rule));
                 try {
                     patterns.put(rule, new MethodPatterns(method));
                 } catch (PatternSyntaxException e) {
@@ -172,17 +180,13 @@ public final class CompiledSnapshot implements AuditSnapshot {
     private void validatePrimaryKeys() {
         Set<String> tenants = new LinkedHashSet<String>();
         tenants.add("");
-        tenants.addAll(tenantRules().keySet());
+        if (tenantRules() != null) {
+            tenants.addAll(tenantRules().keySet());
+        }
         for (String tenant : tenants) {
             Map<String, AuditRule> merged = new LinkedHashMap<String, AuditRule>();
-            for (AuditRule rule : defaultRules()) {
+            for (AuditRule rule : SnapshotCompiler.tenantRules(defaultRules(), tenantRules(), tenant)) {
                 merged.put(ruleKey(rule), rule);
-            }
-            List<AuditRule> overrides = tenantRules().get(tenant);
-            if (overrides != null) {
-                for (AuditRule rule : overrides) {
-                    merged.put(ruleKey(rule), rule);
-                }
             }
             Map<String, String> primaryKeys = new HashMap<String, String>();
             Map<String, String> ruleByTable = new HashMap<String, String>();

@@ -32,51 +32,6 @@ public class DefaultAuditSnapshot implements AuditSnapshot {
 
     @Override
     public AuditSnapshot forTenant(String tenantId) {
-        String tid = tenantId == null ? "" : tenantId;
-        if (tid.isEmpty() && (tenantRules == null || tenantRules.isEmpty())) {
-            return this;
-        }
-        Map<String, AuditRule> mergedRules = new LinkedHashMap<String, AuditRule>();
-        for (AuditRule rule : defaultRules) {
-            if (rule.getRuleCode() != null) {
-                mergedRules.put(rule.getRuleCode(), rule);
-            }
-        }
-        List<AuditRule> overrides = tenantRules.get(tid);
-        if (overrides != null) {
-            for (AuditRule rule : overrides) {
-                if (rule.getRuleCode() != null) {
-                    mergedRules.put(rule.getRuleCode(), rule);
-                }
-            }
-        }
-
-        Map<String, AuditItem> byCode = new LinkedHashMap<String, AuditItem>();
-        Map<String, AuditItem> defaultByCode = new LinkedHashMap<String, AuditItem>();
-        for (AuditItem item : items.values()) {
-            if (item.getTenantId() == null || item.getTenantId().isEmpty()) {
-                byCode.put(item.getItemCode(), item);
-                defaultByCode.put(item.getItemCode(), item);
-            }
-        }
-        for (AuditItem item : items.values()) {
-            if (tid.equals(item.getTenantId())) {
-                byCode.put(item.getItemCode(), item);
-            }
-        }
-        Map<Long, AuditItem> tenantItems = new LinkedHashMap<Long, AuditItem>();
-        for (AuditItem item : byCode.values()) {
-            if (item.getId() != null) {
-                tenantItems.put(item.getId(), item);
-            }
-        }
-        for (Map.Entry<String, AuditItem> entry : defaultByCode.entrySet()) {
-            AuditItem tenantItem = byCode.get(entry.getKey());
-            if (tenantItem != entry.getValue() && entry.getValue().getId() != null) {
-                tenantItems.put(entry.getValue().getId(), tenantItem);
-            }
-        }
-        return new DefaultAuditSnapshot(revision, new ArrayList<AuditRule>(mergedRules.values()),
-                Collections.<String, List<AuditRule>>emptyMap(), tenantItems);
+        return SnapshotCompiler.forTenant(this, tenantId);
     }
 }

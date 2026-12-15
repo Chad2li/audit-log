@@ -3,26 +3,16 @@ package io.github.chad2li.audit.autoconfigure;
 import io.github.chad2li.audit.core.spi.AuditCleaner;
 import io.github.chad2li.audit.core.spi.AuditConfigException;
 import io.github.chad2li.audit.core.spi.AuditStore;
-import io.github.chad2li.audit.storage.db.JdbcAuditCleaner;
-import io.github.chad2li.audit.storage.db.JdbcAuditStore;
-import io.github.chad2li.audit.storage.es.EsAuditCleaner;
-import io.github.chad2li.audit.storage.es.EsAuditClient;
-import io.github.chad2li.audit.storage.es.EsAuditProperties;
-import io.github.chad2li.audit.storage.es.EsAuditStore;
+import io.github.chad2li.audit.core.spi.AuditStorageProvider;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.util.ClassUtils;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -38,16 +28,6 @@ import java.util.List;
 public class AuditStorageAutoConfiguration {
     static final String STORE_BEAN = "auditStore";
     static final String CLEANER_BEAN = "auditCleaner";
-
-    /** 一个存储实现模块提供的候选。依赖不完整时 store/cleaner 为 null，并给出可读原因。 */
-    interface AuditStorageProvider {
-        String name();
-        AuditStore store();
-        AuditCleaner cleaner();
-        /** store 可能是该实现实例的代理，因此按类型判断归属，而非引用相等。 */
-        boolean supports(AuditStore store);
-        String unavailableReason();
-    }
 
     /**
      * 业务自定义的 store/cleaner 仍然作为候选，但统一通过 {@code auditStore}/{@code auditCleaner}
@@ -80,12 +60,47 @@ public class AuditStorageAutoConfiguration {
         }
     }
 
-    @Bean(name = STORE_BEAN)
-    @Primary
-    public AuditStore auditStore(ConfigurableListableBeanFactory beanFactory,
-                                 ObjectProvider<AuditStorageProvider> providers) {
+    /** 一次性完成的存储候选选择结果，按 provider id 绑定对应的 cleaner。 */
+    static final class AuditStorageSelection {
+        private final AuditStore store;
+        private final String selectedName;
+        private final String providerId;
+
+        AuditStorageSelection(AuditStore store, String selectedName, String providerId) {
+            this.store = store;
+            this.selectedName = selectedName;
+            this.providerId = providerId;
+        }
+
+        AuditStore store() { return store; }
+        String selectedName() { return selectedName; }
+        String providerId() { return providerId; }
+    }
+
+    @Bean
+    public AuditStorageSelection auditStorageSelection(ConfigurableListableBeanFactory beanFactory,
+                                                       ObjectProvider<AuditStorageProvider> providers) {
+        List<AuditStorageProvider> providerList = new ArrayList<AuditStorageProvider>();
+        List<String> ids = new ArrayList<String>();
+        for (AuditStorageProvider provider : providers) {
+            if (provider == null) {
+                continue;
+            }
+            String id = provider.id();
+            if (id == null || id.trim().isEmpty()) {
+                throw new AuditConfigException("AuditStorageProvider id must not be blank: "
+                        + provider.getClass().getName());
+            }
+            if (ids.contains(id)) {
+                throw new AuditConfigException("Duplicate AuditStorageProvider id: " + id);
+            }
+            ids.add(id);
+            providerList.add(provider);
+        }
+
         List<AuditStore> candidates = new ArrayList<AuditStore>();
         List<String> names = new ArrayList<String>();
+        List<String> providerIds = new ArrayList<String>();
         for (String name : beanFactory.getBeanNamesForType(AuditStore.class, true, false)) {
             if (STORE_BEAN.equals(name)) {
                 continue;
@@ -94,13 +109,15 @@ public class AuditStorageAutoConfiguration {
             if (store != null) {
                 candidates.add(store);
                 names.add("bean:" + name);
+                providerIds.add(null);
             }
         }
         List<String> reasons = new ArrayList<String>();
-        for (AuditStorageProvider provider : providers) {
+        for (AuditStorageProvider provider : providerList) {
             if (provider.store() != null) {
                 candidates.add(provider.store());
-                names.add(provider.name());
+                names.add(provider.id());
+                providerIds.add(provider.id());
             } else if (provider.unavailableReason() != null) {
                 reasons.add(provider.unavailableReason());
             }
@@ -126,12 +143,18 @@ public class AuditStorageAutoConfiguration {
                     + " is selected but its configuration is incomplete: " + reasons
                     + " Remove the incomplete storage module or provide the missing beans.");
         }
-        return candidates.get(0);
+        return new AuditStorageSelection(candidates.get(0), names.get(0), providerIds.get(0));
+    }
+
+    @Bean(name = STORE_BEAN)
+    @Primary
+    public AuditStore auditStore(AuditStorageSelection selection) {
+        return selection.store();
     }
 
     @Bean(name = CLEANER_BEAN)
     @Primary
-    public AuditCleaner auditCleaner(AuditStore store,
+    public AuditCleaner auditCleaner(AuditStorageSelection selection,
                                      ConfigurableListableBeanFactory beanFactory,
                                      ObjectProvider<AuditStorageProvider> providers) {
         List<AuditCleaner> userCleaners = new ArrayList<AuditCleaner>();
@@ -153,100 +176,16 @@ public class AuditStorageAutoConfiguration {
         if (userCleaners.size() == 1) {
             return userCleaners.get(0);
         }
+        String providerId = selection.providerId();
+        if (providerId == null) {
+            return null;
+        }
         for (AuditStorageProvider provider : providers) {
-            if (provider.supports(store)) {
+            if (provider != null && providerId.equals(provider.id())) {
                 return provider.cleaner();
             }
         }
         return null;
     }
 
-    @Configuration(proxyBeanMethods = false)
-    @ConditionalOnClass(name = "io.github.chad2li.audit.storage.db.JdbcAuditStore")
-    static class JdbcStorageProviderConfiguration {
-        @Bean
-        AuditStorageProvider jdbcStorageProvider(ObjectProvider<JdbcTemplate> jdbc,
-                                                 ObjectProvider<org.springframework.transaction.PlatformTransactionManager> txManager,
-                                                 AuditProperties properties) {
-            return new JdbcStorageProvider(jdbc.getIfAvailable(), txManager.getIfAvailable(),
-                    properties.getRetention().getDays());
-        }
-    }
-
-    @Configuration(proxyBeanMethods = false)
-    @ConditionalOnClass(name = "io.github.chad2li.audit.storage.es.EsAuditStore")
-    @EnableConfigurationProperties(EsAuditProperties.class)
-    static class EsStorageProviderConfiguration {
-        @Bean
-        AuditStorageProvider esStorageProvider(ObjectProvider<EsAuditClient> client,
-                                               EsAuditProperties esProperties,
-                                               AuditProperties properties) {
-            return new EsStorageProvider(client.getIfAvailable(), esProperties,
-                    properties.getRetention().getDays());
-        }
-    }
-
-    static final class JdbcStorageProvider implements AuditStorageProvider {
-        private final AuditStore store;
-        private final AuditCleaner cleaner;
-        private final String unavailableReason;
-
-        JdbcStorageProvider(JdbcTemplate jdbc,
-                            org.springframework.transaction.PlatformTransactionManager transactionManager,
-                            int retentionDays) {
-            if (jdbc == null) {
-                this.store = null;
-                this.cleaner = null;
-                this.unavailableReason = "audit-log-storage-db is on the classpath but no JdbcTemplate bean exists; "
-                        + "add spring-boot-starter-jdbc.";
-            } else {
-                this.store = new JdbcAuditStore(jdbc, transactionManager);
-                this.cleaner = new JdbcAuditCleaner(jdbc, retentionDays);
-                this.unavailableReason = null;
-            }
-        }
-
-        @Override public String name() { return "db"; }
-        @Override public AuditStore store() { return store; }
-        @Override public AuditCleaner cleaner() { return cleaner; }
-        @Override public boolean supports(AuditStore candidate) { return candidate instanceof JdbcAuditStore; }
-        @Override public String unavailableReason() { return unavailableReason; }
-    }
-
-    static final class EsStorageProvider implements AuditStorageProvider {
-        private final AuditStore store;
-        private final AuditCleaner cleaner;
-        private final String unavailableReason;
-
-        EsStorageProvider(EsAuditClient client, EsAuditProperties properties, int retentionDays) {
-            if (client == null) {
-                this.store = null;
-                this.cleaner = null;
-                // storage-es 是抽象模块，es7/es8 才是用户选择的实现。只有实现模块存在时才把
-                // “缺少 EsAuditClient” 视为配置不完整，避免抽象模块单独出现时误报。
-                this.unavailableReason = esImplementationPresent()
-                        ? "audit-log-storage-es7/es8 is on the classpath but no EsAuditClient bean exists; "
-                        + "check the elasticsearch client configuration."
-                        : null;
-            } else {
-                this.store = new EsAuditStore(client, properties);
-                this.cleaner = new EsAuditCleaner(client, properties, retentionDays);
-                this.unavailableReason = null;
-            }
-        }
-
-        private static boolean esImplementationPresent() {
-            ClassLoader classLoader = AuditStorageAutoConfiguration.class.getClassLoader();
-            return ClassUtils.isPresent(
-                    "io.github.chad2li.audit.storage.es7.Es7AuditClientAutoConfiguration", classLoader)
-                    || ClassUtils.isPresent(
-                    "io.github.chad2li.audit.storage.es8.Es8AuditClientAutoConfiguration", classLoader);
-        }
-
-        @Override public String name() { return "es"; }
-        @Override public AuditStore store() { return store; }
-        @Override public AuditCleaner cleaner() { return cleaner; }
-        @Override public boolean supports(AuditStore candidate) { return candidate instanceof EsAuditStore; }
-        @Override public String unavailableReason() { return unavailableReason; }
-    }
 }

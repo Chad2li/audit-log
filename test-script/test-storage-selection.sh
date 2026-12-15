@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# 存储与清理器按依赖唯一选择的回归测试。
+# 存储、公开 Provider SPI 与清理器按依赖唯一选择的回归测试。
 set -euo pipefail
-cd "$(dirname "$0")/.."
-mvn -o -q -pl audit-log-autoconfigure -am test \
-  -Dtest='AuditStoreSelectionTest,AuditCleanerSelectionTest' \
-  -DfailIfNoTests=false
+source "$(dirname "$0")/lib.sh"
+cd_repo_root
+mvn_test audit-log-autoconfigure -Dtest='AuditStoreSelectionTest,AuditCleanerSelectionTest,AuditStorageProviderTest' -DfailIfNoTests=false

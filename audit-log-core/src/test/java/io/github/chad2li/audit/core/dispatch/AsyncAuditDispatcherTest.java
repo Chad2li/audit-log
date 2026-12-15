@@ -166,6 +166,7 @@ class AsyncAuditDispatcherTest {
     @Test
     void failureHandlerErrorDoesNotStopConsumer() throws Exception {
         final CountDownLatch secondStored = new CountDownLatch(1);
+        final CountDownLatch firstFailed = new CountDownLatch(1);
         AuditStore store = new AuditStore() {
             @Override public void write(List<AuditEvent> events) {
                 for (AuditEvent event : events) {
@@ -179,6 +180,7 @@ class AsyncAuditDispatcherTest {
         AuditFailureHandler throwingHandler = new AuditFailureHandler() {
             @Override public void handle(AuditEvent event, Throwable error) {
                 if ("first".equals(event.getEventId())) {
+                    firstFailed.countDown();
                     throw new AssertionError("dead letter unavailable");
                 }
             }
@@ -191,7 +193,7 @@ class AsyncAuditDispatcherTest {
         second.setEventId("second");
 
         dispatcher.dispatch(first);
-        Thread.sleep(300L);
+        assertTrue(firstFailed.await(2, TimeUnit.SECONDS), "failure handler must be invoked");
         dispatcher.dispatch(second);
         assertTrue(secondStored.await(2, TimeUnit.SECONDS), "consumer must survive failure handler Error");
         dispatcher.shutdown(3000);

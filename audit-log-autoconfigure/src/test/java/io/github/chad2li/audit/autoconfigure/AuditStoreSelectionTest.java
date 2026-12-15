@@ -1,6 +1,11 @@
 package io.github.chad2li.audit.autoconfigure;
 
+import io.github.chad2li.audit.config.annotation.AuditAnnotationAutoConfiguration;
+import io.github.chad2li.audit.config.db.JdbcAuditConfigAutoConfiguration;
 import io.github.chad2li.audit.core.spi.AuditStore;
+import io.github.chad2li.audit.intercept.mybatis.MybatisAuditAutoConfiguration;
+import io.github.chad2li.audit.storage.db.JdbcAuditStorageAutoConfiguration;
+import io.github.chad2li.audit.storage.es.EsAuditStorageAutoConfiguration;
 import io.github.chad2li.audit.storage.db.JdbcAuditStore;
 import io.github.chad2li.audit.storage.es.EsAuditClient;
 import io.github.chad2li.audit.storage.es.EsAuditDocument;
@@ -47,16 +52,45 @@ class AuditStoreSelectionTest {
         AnnotationConfigApplicationContext ctx = new AnnotationConfigApplicationContext();
         ctx.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", props));
         ctx.register(AuditCoreAutoConfiguration.class, AuditAdvisorAutoConfiguration.class,
-                AuditAnnotationAutoConfiguration.class, AuditJdbcConfigAutoConfiguration.class,
-                AuditMybatisAutoConfiguration.class, AuditStorageAutoConfiguration.class);
+                AuditAnnotationAutoConfiguration.class, JdbcAuditConfigAutoConfiguration.class,
+                AuditJdbcConfigMissingAutoConfiguration.class, MybatisAuditAutoConfiguration.class,
+                AuditStorageAutoConfiguration.class, JdbcAuditStorageAutoConfiguration.class,
+                EsAuditStorageAutoConfiguration.class);
         return ctx;
     }
 
+    static boolean hidden(String[] prefixes, String className) {
+        for (String prefix : prefixes) {
+            if (className.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static ApplicationContextRunner runner(String... hiddenClassPrefixes) {
+        java.util.List<Class<?>> configs = new java.util.ArrayList<Class<?>>();
+        configs.add(AuditCoreAutoConfiguration.class);
+        configs.add(AuditAdvisorAutoConfiguration.class);
+        if (!hidden(hiddenClassPrefixes, "io.github.chad2li.audit.config.annotation")) {
+            configs.add(AuditAnnotationAutoConfiguration.class);
+        }
+        if (!hidden(hiddenClassPrefixes, "io.github.chad2li.audit.config.db")) {
+            configs.add(JdbcAuditConfigAutoConfiguration.class);
+        }
+        configs.add(AuditJdbcConfigMissingAutoConfiguration.class);
+        if (!hidden(hiddenClassPrefixes, "io.github.chad2li.audit.intercept.mybatis")) {
+            configs.add(MybatisAuditAutoConfiguration.class);
+        }
+        configs.add(AuditStorageAutoConfiguration.class);
+        if (!hidden(hiddenClassPrefixes, "io.github.chad2li.audit.storage.db")) {
+            configs.add(JdbcAuditStorageAutoConfiguration.class);
+        }
+        if (!hidden(hiddenClassPrefixes, "io.github.chad2li.audit.storage.es")) {
+            configs.add(EsAuditStorageAutoConfiguration.class);
+        }
         ApplicationContextRunner runner = new ApplicationContextRunner()
-                .withUserConfiguration(AuditCoreAutoConfiguration.class, AuditAdvisorAutoConfiguration.class,
-                        AuditAnnotationAutoConfiguration.class, AuditJdbcConfigAutoConfiguration.class,
-                        AuditMybatisAutoConfiguration.class, AuditStorageAutoConfiguration.class)
+                .withUserConfiguration(configs.toArray(new Class<?>[0]))
                 .withPropertyValues(
                         "audit.enabled=true",
                         "audit.base-packages=io.github.chad2li.audit.testfixture",

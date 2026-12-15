@@ -1,10 +1,7 @@
-package io.github.chad2li.audit.autoconfigure;
+package io.github.chad2li.audit.config.annotation;
 
-import io.github.chad2li.audit.config.annotation.AnnotationAuditConfigSource;
-import io.github.chad2li.audit.config.annotation.PropertiesAuditConfigSource;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.bind.Bindable;
@@ -17,9 +14,10 @@ import java.util.List;
 
 /**
  * 注解配置源装配：@AuditItem / @AuditRule 的收集与注册。
+ *
+ * <p>由模块自身通过 AutoConfiguration.imports 注册，不依赖 autoconfigure 聚合模块。</p>
  */
 @AutoConfiguration
-@ConditionalOnClass(AnnotationAuditConfigSource.class)
 @ConditionalOnProperty(prefix = "audit", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class AuditAnnotationAutoConfiguration {
 
@@ -40,8 +38,11 @@ public class AuditAnnotationAutoConfiguration {
     }
 
     @Bean
-    public static BeanPostProcessor auditAnnotationRegistrar(AuditProperties properties,
+    public static BeanPostProcessor auditAnnotationRegistrar(Environment environment,
                                                              AnnotationAuditConfigSource source) {
-        return new AuditAnnotationRegistrar(properties, source);
+        String basePackages = Binder.get(environment)
+                .bind("audit.base-packages", Bindable.of(String.class))
+                .orElse(null);
+        return new AuditAnnotationRegistrar(basePackages, source);
     }
 }

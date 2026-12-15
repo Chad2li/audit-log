@@ -1,6 +1,9 @@
 package io.github.chad2li.audit.autoconfigure;
 
+import io.github.chad2li.audit.config.annotation.AuditAnnotationAutoConfiguration;
+import io.github.chad2li.audit.config.db.JdbcAuditConfigAutoConfiguration;
 import io.github.chad2li.audit.core.spi.AuditStore;
+import io.github.chad2li.audit.intercept.mybatis.MybatisAuditAutoConfiguration;
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.Advisor;
 import org.springframework.boot.test.context.FilteredClassLoader;
@@ -64,7 +67,7 @@ class AuditAutoConfigurationSlicesTest {
                 .withClassLoader(new FilteredClassLoader("io.github.chad2li.audit.storage.db",
                         "io.github.chad2li.audit.storage.es", "io.github.chad2li.audit.config.db"))
                 .withUserConfiguration(AuditCoreAutoConfiguration.class,
-                        AuditStorageAutoConfiguration.class, AuditJdbcConfigAutoConfiguration.class)
+                        AuditStorageAutoConfiguration.class, AuditJdbcConfigMissingAutoConfiguration.class)
                 .withPropertyValues("audit.base-packages=io.github.chad2li.audit.testfixture",
                         "audit.config.db-enabled=true")
                 .withBean("customStore", AuditStore.class, () -> STORE)
@@ -82,7 +85,7 @@ class AuditAutoConfigurationSlicesTest {
                 .withClassLoader(new FilteredClassLoader("org.apache.ibatis",
                         "io.github.chad2li.audit.storage.db", "io.github.chad2li.audit.storage.es"))
                 .withUserConfiguration(AuditCoreAutoConfiguration.class,
-                        AuditStorageAutoConfiguration.class, AuditMybatisAutoConfiguration.class)
+                        AuditStorageAutoConfiguration.class, MybatisAuditAutoConfiguration.class)
                 .withBean("customStore", AuditStore.class, () -> STORE)
                 .run(context -> {
                     assertFalse(context.containsBean("mybatisDbChangeInterceptor"));
@@ -98,17 +101,30 @@ class AuditAutoConfigurationSlicesTest {
     }
 
     @Test
-    void importsFileListsAllConfigurationClasses() throws Exception {
+    void importsFilesListAllConfigurationClasses() throws Exception {
         String resource = "META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports";
-        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(
-                getClass().getClassLoader().getResourceAsStream(resource), java.nio.charset.StandardCharsets.UTF_8))) {
-            String content = reader.lines().reduce("", (a, b) -> a + b + "\n");
-            assertTrue(content.contains("AuditCoreAutoConfiguration"));
-            assertTrue(content.contains("AuditAdvisorAutoConfiguration"));
-            assertTrue(content.contains("AuditAnnotationAutoConfiguration"));
-            assertTrue(content.contains("AuditJdbcConfigAutoConfiguration"));
-            assertTrue(content.contains("AuditMybatisAutoConfiguration"));
-            assertTrue(content.contains("AuditStorageAutoConfiguration"));
+        StringBuilder content = new StringBuilder();
+        java.util.Enumeration<java.net.URL> resources =
+                getClass().getClassLoader().getResources(resource);
+        while (resources.hasMoreElements()) {
+            java.net.URL url = resources.nextElement();
+            try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(url.openStream(), java.nio.charset.StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    content.append(line).append('\n');
+                }
+            }
         }
+        String all = content.toString();
+        assertTrue(all.contains("io.github.chad2li.audit.autoconfigure.AuditCoreAutoConfiguration"), all);
+        assertTrue(all.contains("io.github.chad2li.audit.autoconfigure.AuditAdvisorAutoConfiguration"), all);
+        assertTrue(all.contains("io.github.chad2li.audit.autoconfigure.AuditJdbcConfigMissingAutoConfiguration"), all);
+        assertTrue(all.contains("io.github.chad2li.audit.autoconfigure.AuditStorageAutoConfiguration"), all);
+        assertTrue(all.contains("io.github.chad2li.audit.config.annotation.AuditAnnotationAutoConfiguration"), all);
+        assertTrue(all.contains("io.github.chad2li.audit.config.db.JdbcAuditConfigAutoConfiguration"), all);
+        assertTrue(all.contains("io.github.chad2li.audit.intercept.mybatis.MybatisAuditAutoConfiguration"), all);
+        assertTrue(all.contains("io.github.chad2li.audit.storage.db.JdbcAuditStorageAutoConfiguration"), all);
+        assertTrue(all.contains("io.github.chad2li.audit.storage.es.EsAuditStorageAutoConfiguration"), all);
     }
 }

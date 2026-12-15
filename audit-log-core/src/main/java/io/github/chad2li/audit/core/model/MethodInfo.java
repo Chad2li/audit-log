@@ -6,26 +6,81 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 
 public class MethodInfo {
+    private static final int MAX_CACHE_SIZE = 4096;
+    private static final ConcurrentMap<MethodKey, MethodInfo> CACHE =
+            new ConcurrentHashMap<MethodKey, MethodInfo>();
+
     private String className;
     private String methodName;
     private List<String> parameterTypeNames = new ArrayList<String>();
     private String returnTypeName;
     private Set<String> annotationNames = new HashSet<String>();
 
+    public static MethodInfo of(Method method) {
+        return of(method == null ? null : method.getDeclaringClass(), method);
+    }
+
     public static MethodInfo of(Class<?> type, Method method) {
-        MethodInfo info = new MethodInfo();
-        info.className = type == null ? method.getDeclaringClass().getName() : type.getName();
-        info.methodName = method.getName();
-        for (Class<?> p : method.getParameterTypes()) {
-            info.parameterTypeNames.add(p.getName());
+        Class<?> effectiveType = type == null ? method.getDeclaringClass() : type;
+        MethodKey key = new MethodKey(effectiveType.getName(), method);
+        MethodInfo cached = CACHE.get(key);
+        if (cached == null) {
+            MethodInfo info = new MethodInfo();
+            info.className = effectiveType.getName();
+            info.methodName = method.getName();
+            for (Class<?> p : method.getParameterTypes()) {
+                info.parameterTypeNames.add(p.getName());
+            }
+            info.returnTypeName = method.getReturnType().getName();
+            for (Annotation a : method.getAnnotations()) {
+                info.annotationNames.add(a.annotationType().getName());
+            }
+            if (CACHE.size() >= MAX_CACHE_SIZE) {
+                CACHE.clear();
+            }
+            MethodInfo existing = CACHE.putIfAbsent(key, info);
+            cached = existing == null ? info : existing;
         }
-        info.returnTypeName = method.getReturnType().getName();
-        for (Annotation a : method.getAnnotations()) {
-            info.annotationNames.add(a.annotationType().getName());
+        return cached.copy();
+    }
+
+    private MethodInfo copy() {
+        MethodInfo copy = new MethodInfo();
+        copy.className = className;
+        copy.methodName = methodName;
+        copy.parameterTypeNames = new ArrayList<String>(parameterTypeNames);
+        copy.returnTypeName = returnTypeName;
+        copy.annotationNames = new HashSet<String>(annotationNames);
+        return copy;
+    }
+
+    private static final class MethodKey {
+        private final String className;
+        private final Method method;
+
+        private MethodKey(String className, Method method) {
+            this.className = className;
+            this.method = method;
         }
-        return info;
+
+        @Override public boolean equals(Object other) {
+            if (this == other) {
+                return true;
+            }
+            if (!(other instanceof MethodKey)) {
+                return false;
+            }
+            MethodKey that = (MethodKey) other;
+            return className.equals(that.className) && method.equals(that.method);
+        }
+
+        @Override public int hashCode() {
+            return 31 * className.hashCode() + method.hashCode();
+        }
     }
 
     public String getClassName() { return className; }

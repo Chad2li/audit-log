@@ -1,6 +1,6 @@
 # audit-log
 
-面向合规与安全审计场景的 Java 审计日志 SDK（2.0.3）。核心只负责规则匹配、采集、渲染与投递；配置源、数据库采集、存储均以插件形式接入。Spring AOP 负责方法级拦截（METHOD），MyBatis 插件负责表级变更 diff（DB）。
+面向合规与安全审计场景的 Java 审计日志 SDK（2.0.4）。核心只负责规则匹配、采集、渲染与投递；配置源、数据库采集、存储均以插件形式接入。Spring AOP 负责方法级拦截（METHOD），MyBatis 插件负责表级变更 diff（DB）。
 
 2.0 是非兼容版本：只保留 **METHOD**（业务方法）与 **DB**（表级 INSERT/UPDATE/DELETE）两种规则，单条规则不跨类型，两类规则可以同时存在。不再支持 `collect.dbLog`、`maskColumns`、`conditionBefore/After` 和单值 `targetKey`。升级前请阅读 [MIGRATION.md](MIGRATION.md)。
 
@@ -21,25 +21,27 @@
 | `audit-log-spring-boot3-starter` | Boot 3.x starter |
 | `audit-log-demo` | 示例与集成测试 |
 
+自 2.0.4 起，各插件模块通过自身 `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports` 注册自动配置；`audit-log-autoconfigure` 只装配核心、Advisor、存储选择与缺模块提示，不内嵌插件类。starter 不传递任何存储实现，需显式引入且只引入一个存储模块。
+
 ## 快速开始
 
 ```xml
 <dependency>
   <groupId>io.github.chad2li</groupId>
   <artifactId>audit-log-spring-boot-starter</artifactId>
-  <version>2.0.3</version>
+  <version>2.0.4</version>
 </dependency>
 <!-- 存储实现必须显式引入且只引入一个：storage-db 或 storage-es7/es8 -->
 <dependency>
   <groupId>io.github.chad2li</groupId>
   <artifactId>audit-log-storage-db</artifactId>
-  <version>2.0.3</version>
+  <version>2.0.4</version>
 </dependency>
 <!-- 需要表级 DB 审计时 -->
 <dependency>
   <groupId>io.github.chad2li</groupId>
   <artifactId>audit-log-intercept-mybatis</artifactId>
-  <version>2.0.3</version>
+  <version>2.0.4</version>
 </dependency>
 ```
 
@@ -235,9 +237,10 @@ audit:
     tenant-views: 1024
     expressions: 4096
     db-comparators: 8192
+  refresh-interval-millis: 0    # >0 时启用快照定时刷新（audit-snapshot-refresher 守护线程）
 ```
 
-缓存均为有界 LRU；`0` 表示关闭该缓存。快照按内容哈希复用，变化后候选与 SpEL 缓存整体失效。
+缓存均为有界 LRU；`0` 表示关闭该缓存。快照按内容哈希复用，变化后候选与 SpEL 缓存整体失效。`SnapshotRefresher` 提供单飞刷新、刷新版本号、前后钩子与 `audit.snapshot.refresh`/`audit.snapshot.changed` 指标，业务也可注入该 Bean 手工触发刷新。`AuditCleanupScheduler` 可按固定延迟驱动 `AuditCleaner`，默认不自动开启后台清理。
 
 ## 覆盖的异步执行器
 
@@ -276,7 +279,10 @@ bash test-script/run-all.sh    # 模块/功能脚本全量
 ```bash
 AUDIT_MYSQL_PASSWORD=... bash test-script/test-mysql.sh
 # 默认 127.0.0.1:13306 root，可用 AUDIT_MYSQL_* 覆盖；只操作 audit_log_it_ 前缀库
+AUDIT_MYSQL_PASSWORD=... bash test-script/test-real-mysql-edge.sh
 ```
+
+脚本公共函数集中在 `test-script/lib.sh`；设置 `AUDIT_REQUIRE_REAL=1` 时真实环境不可用会失败而非跳过。CI（`.github/workflows/ci.yml`）包含 JSqlParser 4.6/5.x 单元矩阵与真实 MySQL 8 + ES7/ES8 集成任务。
 
 真实 Elasticsearch（默认同时探测 9200/9201，自动识别 7.x/8.x）：
 
@@ -300,5 +306,6 @@ bash test-script/docker-es.sh stop all
 - 未使用 `useGeneratedKeys` 的数据库自增主键不会出现在 INSERT 的 `target_key_json`。
 - yml 表规则只支持默认租户；租户覆盖需配置表。
 - METHOD 的 condition 在方法返回后求值，只决定是否记录，不能阻止业务执行。
-- 未提供查询 API、管理页面、ILM/rollover；清理需宿主调用 `AuditCleaner.cleanExpired()`。
+- 未提供查询 API、管理页面、ILM/rollover；可手工调用 `AuditCleaner.cleanExpired()` 或使用 `AuditCleanupScheduler` 驱动清理。
+- ES mapping 使用 `targetKeyJson: flattened`（ES 7.3+ 与 8.x 支持），未实现低版本 ES 的 `object(enabled=false)` 自动回退。
 - Boot 3 starter 只做自动配置注册；`audit-log-autoconfigure` 仍按 Java 8 字节码编译。
