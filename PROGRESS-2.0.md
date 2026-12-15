@@ -58,3 +58,4 @@
 - ES8 客户端升级 `8.3.3 → 8.19.26`：`RangeQuery` 适配为类型化联合 `longNumber(...)`；`ElasticsearchClient` 在 8.19 起实现 `Closeable`，自动配置 Bean 设置 `destroyMethod = ""`，避免容器关闭时连带关闭宿主 `RestClient`；真实 ES 8.19.26 集成测试通过。
 - `test-script/docker-es.sh` 默认镜像与测试桩版本号同步为 7.17.29 / 8.19.26；`bash test-script/test-es.sh` 对两个真实集群均通过。
 - 版本号 2.0.1 → 2.0.2。
+- 已发布：commit `1f01f66` 推送 gitee/github；Maven Central deployment `88228090-4085-4236-b12a-fe08545a7c09` 已校验并自动发布；20 分钟后阿里云验证：11 个发布模块 pom/jar/sources/javadoc/pom.asc/jar.asc 全部 200，隔离仓库 `dependency:get` 全部 rc=0，JAR SHA1 与本地构建一致且 GPG 验签通过（首次部分 `jar.asc` 404 为 CDN 负缓存，过期后恢复）。
