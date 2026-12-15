@@ -16,6 +16,7 @@ scripts=(
   test-storage-selection.sh
   test-autoconfigure-slices.sh
   test-mybatis.sh
+  test-jsqlparser5.sh
   test-method-rules.sh
   test-table-rules.sh
   test-table-interceptor.sh

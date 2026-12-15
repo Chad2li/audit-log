@@ -103,7 +103,7 @@ final class SqlSupport {
                         }
                     }
                 }
-                String expressions = expressionText(invokeNoThrow(set, "getExpressions"));
+                String expressions = expressionText(invokeNoThrow(set, "getExpressions", "getValues"));
                 if (SUBQUERY.matcher(expressions).find()) {
                     markUnsafe(parsed, "subquery");
                 }
@@ -143,7 +143,9 @@ final class SqlSupport {
 
     private static void parseInsert(Insert insert, ParsedSql parsed) {
         parsed.table = insert.getTable() == null ? null : insert.getTable().getName();
-        Object columns = insert.getColumns();
+        // 4.6 返回 List<Column>，5.x 返回 ExpressionList<Column>，返回类型变了会导致
+        // 编译期绑定在换版本运行时抛 NoSuchMethodError，所以按名称反射调用
+        Object columns = invokeNoThrow(insert, "getColumns");
         if (columns instanceof Iterable) {
             for (Object column : (Iterable<?>) columns) {
                 if (column instanceof Column) {
