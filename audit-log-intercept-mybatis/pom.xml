@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
-  <parent><groupId>io.github.chad2li</groupId><artifactId>audit-log-parent</artifactId><version>2.0.0</version></parent>
+  <parent><groupId>io.github.chad2li</groupId><artifactId>audit-log-parent</artifactId><version>2.0.1</version></parent>
   <artifactId>audit-log-intercept-mybatis</artifactId>
   <name>audit-log-intercept-mybatis</name>
   <description>MyBatis database change interceptor</description>
@@ -14,4 +14,49 @@
     <dependency><groupId>com.h2database</groupId><artifactId>h2</artifactId><scope>test</scope></dependency>
     <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><scope>test</scope></dependency>
   </dependencies>
+  <profiles>
+    <!-- 主代码仍按 4.6 编译，测试运行期换成 5.2，验证跨版本二进制兼容 -->
+    <profile>
+      <id>jsqlparser-5</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-dependency-plugin</artifactId>
+            <version>3.1.2</version>
+            <executions>
+              <execution>
+                <id>copy-jsqlparser-5</id>
+                <phase>process-test-classes</phase>
+                <goals><goal>copy</goal></goals>
+                <configuration>
+                  <artifactItems>
+                    <artifactItem>
+                      <groupId>com.github.jsqlparser</groupId>
+                      <artifactId>jsqlparser</artifactId>
+                      <version>5.2</version>
+                      <destFileName>jsqlparser-5.2.jar</destFileName>
+                    </artifactItem>
+                  </artifactItems>
+                  <outputDirectory>${project.build.directory}/jsqlparser-5</outputDirectory>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <configuration>
+              <classpathDependencyExcludes>
+                <classpathDependencyExclude>com.github.jsqlparser:jsqlparser</classpathDependencyExclude>
+              </classpathDependencyExcludes>
+              <additionalClasspathElements>
+                <additionalClasspathElement>${project.build.directory}/jsqlparser-5/jsqlparser-5.2.jar</additionalClasspathElement>
+              </additionalClasspathElements>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>

@@ -44,3 +44,9 @@
 - 表级规则超限时仅处理 fetchLimit=min(maxCap+1,10001) 行，用于判定超限并保留上限内记录，与原设计 7.5 一致。
 - demo 纯 DB 示例拆分为两处：UserService（配置表 DB 规则）、OrderService+t_order（application.yml table-rules）；纯 METHOD 示例在 ScenarioService。
 - DDL 中 `target_type` 去掉用户误写的 `DEFAULT 'METHOD/DB'`，改为无默认值并显式写入 METHOD/DB。
+
+## 2.0.1（2026-12-15）
+
+- 修复 2.0.0 重构 `SqlSupport` 时回退的 JSqlParser 5.x 运行时兼容：`Insert.getColumns()` 改为按名反射（5.2 返回类型由 `List` 变为 `ExpressionList`）；`UpdateSet` 表达式读取恢复 `getExpressions` / `getValues` 候选名（5.2 已改名 `getValues`，否则 SET 占位符偏移错算）。
+- 新增 `-Pjsqlparser-5` 测试 profile：主代码按 4.6 编译，Surefire 运行期替换为 5.2；新增 `test-script/test-jsqlparser5.sh` 并纳入 `run-all.sh`。
+- 版本号 2.0.0 → 2.0.1。
