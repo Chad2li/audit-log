@@ -2,6 +2,7 @@ package io.github.chad2li.audit.storage.db;
 
 import io.github.chad2li.audit.core.spi.AuditCleaner;
 import io.github.chad2li.audit.core.spi.CleanResult;
+import io.github.chad2li.audit.core.spi.CleanupPolicy;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.sql.Timestamp;
@@ -27,15 +28,21 @@ public class JdbcAuditCleaner implements AuditCleaner {
     @Override
     public CleanResult cleanExpired() {
         long cutoff = System.currentTimeMillis() - retentionDays * DAY_MILLIS;
-        return cleanBefore(cutoff, defaultBatchSize);
+        return cleanBefore(cutoff, CleanupPolicy.ofBatchSize(defaultBatchSize));
     }
 
     @Override
     public CleanResult cleanBefore(long epochMillis, int batchSize) {
+        return cleanBefore(epochMillis, CleanupPolicy.ofBatchSize(batchSize));
+    }
+
+    @Override
+    public CleanResult cleanBefore(long epochMillis, CleanupPolicy policy) {
         if (epochMillis > System.currentTimeMillis()) {
             throw new IllegalArgumentException("cutoff must not be in the future");
         }
-        int size = Math.max(1, batchSize);
+        CleanupPolicy effective = policy == null ? CleanupPolicy.ofBatchSize(defaultBatchSize) : policy;
+        int size = effective.batchSize();
         Timestamp cutoff = new Timestamp(epochMillis);
         int deleted = 0;
         int batches = 0;
@@ -52,18 +59,28 @@ public class JdbcAuditCleaner implements AuditCleaner {
             if (ids.size() < size) {
                 break;
             }
-        }
-        while (true) {
-            List<String> eventIds = jdbc.queryForList(
-                    "SELECT event_id FROM audit_log_extra WHERE created_at < ? ORDER BY created_at LIMIT ?",
-                    String.class, cutoff, Integer.valueOf(size));
-            if (eventIds.isEmpty()) {
+            if (effective.hasBatchLimit() && batches >= effective.maxBatches()) {
+                truncated = true;
                 break;
             }
-            deleteStrings("audit_log_extra", "event_id", eventIds);
-            batches++;
-            if (eventIds.size() < size) {
-                break;
+        }
+        if (!truncated) {
+            while (true) {
+                List<String> eventIds = jdbc.queryForList(
+                        "SELECT event_id FROM audit_log_extra WHERE created_at < ? ORDER BY created_at LIMIT ?",
+                        String.class, cutoff, Integer.valueOf(size));
+                if (eventIds.isEmpty()) {
+                    break;
+                }
+                deleteStrings("audit_log_extra", "event_id", eventIds);
+                batches++;
+                if (eventIds.size() < size) {
+                    break;
+                }
+                if (effective.hasBatchLimit() && batches >= effective.maxBatches()) {
+                    truncated = true;
+                    break;
+                }
             }
         }
         return new CleanResult(deleted, batches, truncated);

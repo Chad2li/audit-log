@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
-  <parent><groupId>io.github.chad2li</groupId><artifactId>audit-log-parent</artifactId><version>2.0.3</version></parent>
+  <parent><groupId>io.github.chad2li</groupId><artifactId>audit-log-parent</artifactId><version>2.0.4</version></parent>
   <artifactId>audit-log-intercept-mybatis</artifactId>
   <name>audit-log-intercept-mybatis</name>
   <description>MyBatis database change interceptor</description>
@@ -13,6 +13,7 @@
     <dependency><groupId>org.springframework</groupId><artifactId>spring-jdbc</artifactId></dependency>
     <dependency><groupId>com.h2database</groupId><artifactId>h2</artifactId><scope>test</scope></dependency>
     <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><scope>test</scope></dependency>
+    <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-autoconfigure</artifactId><scope>provided</scope></dependency>
   </dependencies>
   <profiles>
     <!-- 主代码仍按 4.6 编译，测试运行期换成 5.2，验证跨版本二进制兼容 -->

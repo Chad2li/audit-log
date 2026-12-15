@@ -14,6 +14,7 @@ import io.github.chad2li.audit.core.match.DbRuleMatcher;
 import io.github.chad2li.audit.core.match.RuleMatcher;
 import io.github.chad2li.audit.core.model.AuditSubject;
 import io.github.chad2li.audit.core.snapshot.SnapshotManager;
+import io.github.chad2li.audit.core.snapshot.SnapshotRefresher;
 import io.github.chad2li.audit.core.spel.AuditFunctionRegistry;
 import io.github.chad2li.audit.core.spel.SpelSandbox;
 import io.github.chad2li.audit.core.spi.AuditCollector;
@@ -41,6 +42,10 @@ import java.io.File;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 审计核心装配：配置快照、上下文、投递、SpEL 沙箱与引擎。
@@ -93,6 +98,68 @@ public class AuditCoreAutoConfiguration {
     public SnapshotManager auditSnapshotManager(List<AuditConfigSource> sources,
                                                 AuditProperties properties) {
         return new SnapshotManager(sources, properties.getCache().getTenantViews());
+    }
+
+
+    @Bean
+    @ConditionalOnMissingBean
+    public SnapshotRefresher auditSnapshotRefresher(SnapshotManager snapshots,
+                                                    List<AuditConfigSource> sources,
+                                                    ObjectProvider<AuditMetrics> metrics) {
+        return new SnapshotRefresher(snapshots, sources, metrics.getIfAvailable());
+    }
+
+    /**
+     * 快照周期刷新触发器：interval > 0 时按固定延迟调用 {@link SnapshotRefresher#refresh()}，
+     * 单飞与异常隔离由 SnapshotRefresher 负责；0 表示不启动后台刷新。
+     */
+    @Bean
+    public AuditSnapshotRefreshScheduler auditSnapshotRefreshScheduler(
+            AuditProperties properties, final SnapshotRefresher refresher) {
+        return new AuditSnapshotRefreshScheduler(refresher, properties.getRefreshIntervalMillis());
+    }
+
+    /** 可复用的快照定时刷新触发器；{@code close()} 停止调度。 */
+    public static final class AuditSnapshotRefreshScheduler implements DisposableBean {
+        private static final Logger log = LoggerFactory.getLogger(AuditSnapshotRefreshScheduler.class);
+        private final SnapshotRefresher refresher;
+        private final long intervalMillis;
+        private final ScheduledExecutorService executor;
+
+        AuditSnapshotRefreshScheduler(SnapshotRefresher refresher, long intervalMillis) {
+            this.refresher = refresher;
+            this.intervalMillis = intervalMillis;
+            if (intervalMillis > 0L) {
+                this.executor = Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
+                    @Override public Thread newThread(Runnable runnable) {
+                        Thread thread = new Thread(runnable, "audit-snapshot-refresher");
+                        thread.setDaemon(true);
+                        return thread;
+                    }
+                });
+                this.executor.scheduleWithFixedDelay(new Runnable() {
+                    @Override public void run() {
+                        try {
+                            AuditSnapshotRefreshScheduler.this.refresher.refresh();
+                        } catch (RuntimeException e) {
+                            log.warn("scheduled snapshot refresh failed", e);
+                        }
+                    }
+                }, intervalMillis, intervalMillis, TimeUnit.MILLISECONDS);
+            } else {
+                this.executor = null;
+            }
+        }
+
+        public boolean isScheduled() {
+            return executor != null;
+        }
+
+        @Override public void destroy() {
+            if (executor != null) {
+                executor.shutdownNow();
+            }
+        }
     }
 
     @Bean

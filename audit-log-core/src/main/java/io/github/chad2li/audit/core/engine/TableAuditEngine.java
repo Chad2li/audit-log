@@ -46,10 +46,8 @@ public class TableAuditEngine {
     private final DbRuleMatcher matcher;
     private final SpelSandbox sandbox;
     private final RenderEngine renderEngine;
-    private final AuditContextProvider contextProvider;
     private final AuditEventPublisher publisher;
-    private final AuditMetrics metrics;
-    private volatile CompiledSnapshot lastSnapshot;
+    private final EngineSupport support;
 
     public TableAuditEngine(SnapshotManager snapshots, DbRuleMatcher matcher, SpelSandbox sandbox,
                             RenderEngine renderEngine, AuditContextProvider contextProvider,
@@ -58,9 +56,8 @@ public class TableAuditEngine {
         this.matcher = matcher;
         this.sandbox = sandbox;
         this.renderEngine = renderEngine;
-        this.contextProvider = contextProvider;
         this.publisher = publisher;
-        this.metrics = metrics;
+        this.support = new EngineSupport(snapshots, sandbox, contextProvider, metrics, log);
     }
 
     /** 当前快照是否存在启用的 DB 规则；为 false 时 MyBatis 拦截器不解析 SQL。 */
@@ -70,14 +67,14 @@ public class TableAuditEngine {
     }
 
     public DbPlan plan(String table, String operation) {
-        CompiledSnapshot snapshot = snapshot();
-        AuditSubject subject = subject();
+        CompiledSnapshot snapshot = support.snapshot();
+        AuditSubject subject = support.subject();
         List<DbRuleCandidate> candidates = matcher.candidates(
                 snapshot, subject.getTenantId(), table, operation);
         if (candidates.isEmpty()) {
             return null;
         }
-        count("audit.db.statement.candidates");
+        support.count("audit.db.statement.candidates");
         String primaryKey = candidates.get(0).collectConfig().getPrimaryKey();
         int maxCap = 0;
         for (DbRuleCandidate candidate : candidates) {
@@ -116,13 +113,13 @@ public class TableAuditEngine {
                         events.add(event);
                     }
                     recorded[i]++;
-                    count("audit.db.row.emitted");
+                    support.count("audit.db.row.emitted");
                     emitted = true;
                     break;
                 }
             }
             if (!emitted && considered) {
-                count("audit.db.row.filtered");
+                support.count("audit.db.row.filtered");
             }
         }
 
@@ -133,7 +130,7 @@ public class TableAuditEngine {
                 AuditEvent event = buildOverflowEvent(plan, candidate, total, startMillis);
                 if (event != null) {
                     events.add(event);
-                    count("audit.db.truncated");
+                    support.count("audit.db.truncated");
                 }
             }
         }
@@ -142,7 +139,7 @@ public class TableAuditEngine {
             try {
                 publisher.publishAll(events);
             } catch (RuntimeException e) {
-                count("audit.db.error");
+                support.count("audit.db.error");
                 log.error("publish db audit events failed, table={}, operation={}, events={}",
                         plan.getTable(), plan.getOperation(), events.size(), e);
             }
@@ -150,15 +147,15 @@ public class TableAuditEngine {
     }
 
     public void recordSkipped() {
-        count("audit.db.skipped");
+        support.count("audit.db.skipped");
     }
 
     public void recordMissing() {
-        count("audit.db.row.missing");
+        support.count("audit.db.row.missing");
     }
 
     public void recordError() {
-        count("audit.db.error");
+        support.count("audit.db.error");
     }
 
     private boolean passCondition(String expression, DbPlan plan, DbRowChange row) {
@@ -171,11 +168,11 @@ public class TableAuditEngine {
         vars.put("changed", row.getChanged());
         vars.put("table", plan.getTable());
         vars.put("operation", plan.getOperation());
-        vars.put("ctx", subjectMap(plan.getSubject()));
+        vars.put("ctx", support.subjectMap(plan.getSubject()));
         try {
             return Boolean.TRUE.equals(sandbox.evaluate(expression, vars, Boolean.class));
         } catch (RuntimeException e) {
-            count("audit.spel.error");
+            support.count("audit.spel.error");
             return false;
         }
     }
@@ -207,7 +204,7 @@ public class TableAuditEngine {
             return buildEvent(candidate.item(), candidate.rule(), plan.getSubject(),
                     contentJson, targetKeys, startMillis);
         } catch (RuntimeException e) {
-            count("audit.db.error");
+            support.count("audit.db.error");
             log.warn("build db audit event failed, table={}", plan.getTable(), e);
             return null;
         }
@@ -225,7 +222,7 @@ public class TableAuditEngine {
             return buildEvent(candidate.item(), candidate.rule(), plan.getSubject(),
                     contentJson, new LinkedHashMap<String, Object>(), startMillis);
         } catch (RuntimeException e) {
-            count("audit.db.error");
+            support.count("audit.db.error");
             log.warn("build db overflow event failed, table={}", plan.getTable(), e);
             return null;
         }
@@ -235,31 +232,31 @@ public class TableAuditEngine {
                                   AuditSubject subject, Map<String, Object> contentJson,
                                   Map<String, Object> targetKeys, long startMillis) {
         AuditEvent event = new AuditEvent();
-        event.setTenantId(nonNull(trim(subject.getTenantId(), TENANT_ID_MAX)));
+        event.setTenantId(support.nonNull(support.trim(subject.getTenantId(), TENANT_ID_MAX)));
         event.setItemId(item.getId());
         event.setRuleId(rule.getId());
-        event.setItemCode(nonNull(trim(item.getItemCode(), CODE_MAX)));
-        event.setRuleCode(nonNull(trim(rule.getRuleCode(), RULE_CODE_MAX)));
-        event.setModule(nonNull(trim(item.getModule(), MODULE_MAX)));
+        event.setItemCode(support.nonNull(support.trim(item.getItemCode(), CODE_MAX)));
+        event.setRuleCode(support.nonNull(support.trim(rule.getRuleCode(), RULE_CODE_MAX)));
+        event.setModule(support.nonNull(support.trim(item.getModule(), MODULE_MAX)));
         event.setTargetType(AuditEvent.TARGET_TYPE_DB);
-        event.setTitle(trim(renderEngine.renderForDb(item.getTitleSpel(), contentJson, subject), TITLE_MAX));
-        event.setContent(trim(renderEngine.renderForDb(item.getContentSpel(), contentJson, subject), CONTENT_MAX));
+        event.setTitle(support.trim(renderEngine.renderForDb(item.getTitleSpel(), contentJson, subject), TITLE_MAX));
+        event.setContent(support.trim(renderEngine.renderForDb(item.getContentSpel(), contentJson, subject), CONTENT_MAX));
         event.setContentJson(contentJson);
         event.setContentSchemaVersion(2);
         event.setStatus(AuditEvent.Status.SUCCESS);
-        event.setOperatorId(trim(subject.getOperatorId(), OPERATOR_ID_MAX));
-        event.setOperatorName(trim(subject.getOperatorName(), OPERATOR_NAME_MAX));
-        event.setTraceId(trim(subject.getTraceId(), TRACE_ID_MAX));
-        event.setRequestId(trim(subject.getRequestId(), REQUEST_ID_MAX));
-        event.setIp(trim(subject.getIp(), IP_MAX));
+        event.setOperatorId(support.trim(subject.getOperatorId(), OPERATOR_ID_MAX));
+        event.setOperatorName(support.trim(subject.getOperatorName(), OPERATOR_NAME_MAX));
+        event.setTraceId(support.trim(subject.getTraceId(), TRACE_ID_MAX));
+        event.setRequestId(support.trim(subject.getRequestId(), REQUEST_ID_MAX));
+        event.setIp(support.trim(subject.getIp(), IP_MAX));
         event.setTargetKeyJson(targetKeys);
         event.setCostMs(Integer.valueOf((int) Math.min(Integer.MAX_VALUE,
                 System.currentTimeMillis() - startMillis)));
         event.setRuleRevision(Long.valueOf(rule.getRevision()));
         event.setItemRevision(Long.valueOf(item.getRevision()));
-        countTagged("audit.event.total",
-                "tenant", nonNull(event.getTenantId()),
-                "rule", nonNull(event.getRuleCode()),
+        support.countTagged("audit.event.total",
+                "tenant", support.nonNull(event.getTenantId()),
+                "rule", support.nonNull(event.getRuleCode()),
                 "type", AuditEvent.TARGET_TYPE_DB);
         return event;
     }
@@ -291,81 +288,5 @@ public class TableAuditEngine {
             }
         }
         return keys;
-    }
-
-    private Map<String, Object> subjectMap(AuditSubject subject) {
-        Map<String, Object> map = new HashMap<String, Object>();
-        if (subject == null) {
-            return map;
-        }
-        map.put("tenantId", subject.getTenantId());
-        map.put("operatorId", subject.getOperatorId());
-        map.put("operatorName", subject.getOperatorName());
-        map.put("traceId", subject.getTraceId());
-        map.put("requestId", subject.getRequestId());
-        map.put("ip", subject.getIp());
-        map.put("userAgent", subject.getUserAgent());
-        if (subject.getAttributes() != null) {
-            map.putAll(subject.getAttributes());
-        }
-        return map;
-    }
-
-    private CompiledSnapshot snapshot() {
-        CompiledSnapshot snapshot = snapshots.current();
-        if (snapshot != lastSnapshot) {
-            synchronized (this) {
-                if (snapshot != lastSnapshot) {
-                    lastSnapshot = snapshot;
-                    sandbox.clearCache();
-                }
-            }
-        }
-        return snapshot;
-    }
-
-    private AuditSubject subject() {
-        if (contextProvider == null) {
-            return new AuditSubject();
-        }
-        AuditSubject subject = contextProvider.current();
-        return subject == null ? new AuditSubject() : subject;
-    }
-
-    private String trim(String value, int max) {
-        if (value == null) {
-            return null;
-        }
-        return value.length() <= max ? value : value.substring(0, max);
-    }
-
-    private String nonNull(String value) {
-        return value == null ? "" : value;
-    }
-
-    private void count(String name) {
-        if (metrics == null) {
-            return;
-        }
-        try {
-            metrics.increment(name);
-        } catch (RuntimeException e) {
-            log.warn("audit metrics increment failed, name={}", name, e);
-        }
-    }
-
-    private void countTagged(String name, String... keyValues) {
-        if (metrics == null) {
-            return;
-        }
-        try {
-            Map<String, String> tags = new HashMap<String, String>();
-            for (int i = 0; i + 1 < keyValues.length; i += 2) {
-                tags.put(keyValues[i], keyValues[i + 1]);
-            }
-            metrics.increment(name, Collections.unmodifiableMap(tags));
-        } catch (RuntimeException e) {
-            log.warn("audit metrics increment failed, name={}", name, e);
-        }
     }
 }

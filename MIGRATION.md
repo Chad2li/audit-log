@@ -91,3 +91,13 @@ bash test-script/run-all.sh
 ```
 
 ES/MySQL 脚本在无实例时返回 77（SKIP），不计为失败。
+
+## core 的 Spring 适配层依赖边界（2.0.4）
+
+`audit-log-core` 不依赖 Spring Boot，但保留少量 Spring 适配以支持 AOP 与事务联动：
+
+- `io.github.chad2li.audit.core.aop`：Spring AOP/AspectJ 适配（`Advisor`、`MethodInterceptor`、切点生成）。
+- `io.github.chad2li.audit.core.engine.AuditEventPublisher`：`spring-tx` 事务同步适配。
+- `io.github.chad2li.audit.core.spel` / `config`：Spring Expression 表达式解析与 `RuleConfigParser` 的 Jackson 配置解析。
+
+领域模型、SPI、快照、匹配与投递逻辑仅依赖 JDK/Jackson/SLF4J；不启用 AOP 的宿主可直接使用这些组件，或通过 `audit.base-packages` 为空禁用 Advisor。插件自动配置自 2.0.4 起由各模块通过 `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports` 自行注册。

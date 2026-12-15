@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -uo pipefail
+source "$(dirname "$0")/lib.sh"
 cd "$(dirname "$0")"
 
 scripts=(

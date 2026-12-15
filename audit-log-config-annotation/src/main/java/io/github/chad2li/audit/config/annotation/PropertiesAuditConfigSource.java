@@ -1,16 +1,16 @@
 package io.github.chad2li.audit.config.annotation;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.chad2li.audit.core.config.RuleConfigParser;
+import io.github.chad2li.audit.core.config.RuleConfigWriter;
 import io.github.chad2li.audit.core.model.AuditItem;
 import io.github.chad2li.audit.core.model.AuditRule;
+import io.github.chad2li.audit.core.model.DbCollectConfig;
 import io.github.chad2li.audit.core.model.DbRuleConfig;
-import io.github.chad2li.audit.core.snapshot.ContentHash;
 import io.github.chad2li.audit.core.snapshot.DefaultAuditSnapshot;
+import io.github.chad2li.audit.core.snapshot.SnapshotCompiler;
 import io.github.chad2li.audit.core.spi.AuditConfigException;
 import io.github.chad2li.audit.core.spi.AuditConfigSource;
 import io.github.chad2li.audit.core.spi.AuditSnapshot;
-import org.springframework.util.ClassUtils;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -24,7 +24,6 @@ import java.util.Map;
  * properties/yml 声明的 DB 表规则配置源。只支持默认租户，生成 DB 规则与合成 item。
  */
 public class PropertiesAuditConfigSource implements AuditConfigSource {
-    private static final ObjectMapper JSON = new ObjectMapper();
 
     private final List<TableRule> tableRules;
 
@@ -80,7 +79,7 @@ public class PropertiesAuditConfigSource implements AuditConfigSource {
             AuditItem item = itemsByCode.get(itemCode);
             if (item == null) {
                 item = new AuditItem();
-                item.setId(stableId("item:" + itemCode));
+                item.setId(SnapshotCompiler.stableId("item:" + itemCode));
                 item.setItemCode(itemCode);
                 item.setModule(emptyToNull(tableRule.getModule()));
                 item.setTitleSpel(emptyToNull(tableRule.getTitle()));
@@ -94,139 +93,47 @@ public class PropertiesAuditConfigSource implements AuditConfigSource {
                 ruleCode = itemCode + "_" + table.toUpperCase(Locale.ROOT);
             }
             AuditRule rule = new AuditRule();
-            rule.setId(stableId("rule:" + ruleCode));
+            rule.setId(SnapshotCompiler.stableId("rule:" + ruleCode));
             rule.setTenantId("");
             rule.setRuleCode(ruleCode);
             rule.setItemId(item.getId());
             rule.setPriority(tableRule.getPriority() == null ? 100 : tableRule.getPriority());
             rule.setTargetType(AuditRule.TargetType.DB);
-            rule.setConditionJson(conditionJson(tableRule, table));
-            rule.setCollectJson(collectJson(tableRule));
+            // 直接构造强类型配置并复用统一校验，再序列化为规则存储格式
+            DbRuleConfig dbConfig = RuleConfigParser.buildDbConfig(table,
+                    tableRule.getOperations(), tableRule.getCondition(), rule);
+            DbCollectConfig collectConfig = RuleConfigParser.buildDbCollectConfig(
+                    tableRule.getIncludeColumns(), tableRule.getIgnoreColumns(),
+                    tableRule.getPrimaryKey(), tableRule.getMaxRows(),
+                    tableRule.getTargetKeys(), rule);
+            rule.setConditionJson(RuleConfigWriter.writeDbCondition(dbConfig));
+            rule.setCollectJson(RuleConfigWriter.writeDbCollect(collectConfig));
             rule.setEnabled(tableRule.getEnabled() == null || tableRule.getEnabled());
-            // 加载时即校验，保证错误配置 fail-fast
-            RuleConfigParser.parseDb(rule);
-            RuleConfigParser.parseDbCollect(rule);
             rules.add(rule);
         }
         Map<Long, AuditItem> items = new LinkedHashMap<Long, AuditItem>();
         for (AuditItem item : itemsByCode.values()) {
-            item.setRevision(ContentHash.revision(canonical(item)));
+            item.setRevision(SnapshotCompiler.revisionOfItem(item));
             items.put(item.getId(), item);
         }
         for (AuditRule rule : rules) {
-            rule.setRevision(ContentHash.revision(canonical(rule)));
+            rule.setRevision(SnapshotCompiler.revisionOfRule(rule));
         }
-        long revision = ContentHash.revision(canonicalSnapshot(items, rules));
+        long revision = SnapshotCompiler.revisionOfSnapshot(items, rules);
         return new DefaultAuditSnapshot(revision, rules,
                 Collections.<String, List<AuditRule>>emptyMap(), items);
     }
 
-    private String conditionJson(TableRule tableRule, String table) {
-        Map<String, Object> json = new LinkedHashMap<String, Object>();
-        json.put("table", table);
-        if (tableRule.getOperations() != null) {
-            json.put("operations", tableRule.getOperations());
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
         }
-        if (!isBlank(tableRule.getCondition())) {
-            json.put("condition", tableRule.getCondition());
-        }
-        return writeJson(json);
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
-    private String collectJson(TableRule tableRule) {
-        Map<String, Object> json = new LinkedHashMap<String, Object>();
-        if (tableRule.getIncludeColumns() != null) {
-            json.put("includeColumns", tableRule.getIncludeColumns());
-        }
-        if (tableRule.getIgnoreColumns() != null) {
-            json.put("ignoreColumns", tableRule.getIgnoreColumns());
-        }
-        if (!isBlank(tableRule.getPrimaryKey())) {
-            json.put("primaryKey", tableRule.getPrimaryKey().trim());
-        }
-        if (tableRule.getMaxRows() != null) {
-            json.put("maxRows", tableRule.getMaxRows());
-        }
-        if (tableRule.getTargetKeys() != null) {
-            json.put("targetKeys", tableRule.getTargetKeys());
-        }
-        return writeJson(json);
-    }
-
-    private String writeJson(Map<String, Object> json) {
-        try {
-            return JSON.writeValueAsString(json);
-        } catch (Exception e) {
-            throw new AuditConfigException("serialize table-rule failed: " + e.getMessage(), e);
-        }
-    }
-
-    private String canonical(AuditItem item) {
-        StringBuilder sb = new StringBuilder();
-        append(sb, item.getId());
-        append(sb, item.getItemCode());
-        append(sb, item.getModule());
-        append(sb, item.getTitleSpel());
-        append(sb, item.getContentSpel());
-        append(sb, item.getPriority());
-        append(sb, item.isEnabled());
-        return sb.toString();
-    }
-
-    private String canonical(AuditRule rule) {
-        StringBuilder sb = new StringBuilder();
-        append(sb, rule.getId());
-        append(sb, rule.getRuleCode());
-        append(sb, rule.getItemId());
-        append(sb, rule.getPriority());
-        append(sb, rule.getTargetType());
-        append(sb, rule.getConditionJson());
-        append(sb, rule.getCollectJson());
-        append(sb, rule.isEnabled());
-        return sb.toString();
-    }
-
-    private String canonicalSnapshot(Map<Long, AuditItem> items, List<AuditRule> rules) {
-        List<String> parts = new ArrayList<String>();
-        for (AuditItem item : items.values()) {
-            parts.add("item\u0002" + canonical(item));
-        }
-        for (AuditRule rule : rules) {
-            parts.add("rule\u0002" + canonical(rule));
-        }
-        Collections.sort(parts);
-        StringBuilder sb = new StringBuilder();
-        for (String part : parts) {
-            append(sb, part);
-        }
-        return sb.toString();
-    }
-
-    private void append(StringBuilder sb, Object value) {
-        sb.append('\u0001');
-        if (value != null) {
-            sb.append(value);
-        }
-    }
-
-    private boolean isBlank(String value) {
-        return value == null || value.trim().isEmpty();
-    }
-
-    private String trimToNull(String value) {
-        return isBlank(value) ? null : value.trim();
-    }
-
-    private String emptyToNull(String value) {
-        return isBlank(value) ? null : value;
-    }
-
-    private long stableId(String text) {
-        long hash = 1125899906842597L;
-        for (int i = 0; i < text.length(); i++) {
-            hash = 31 * hash + text.charAt(i);
-        }
-        return hash & Long.MAX_VALUE;
+    private static String emptyToNull(String value) {
+        return value == null || value.isEmpty() ? null : value;
     }
 
     public List<TableRule> getTableRules() {

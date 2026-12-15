@@ -1,17 +1,16 @@
 package io.github.chad2li.audit.core.engine;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.chad2li.audit.core.config.CompiledCollectConfig;
 import io.github.chad2li.audit.core.model.AuditSubject;
 import io.github.chad2li.audit.core.spi.AuditCollector;
+import io.github.chad2li.audit.core.spel.SpelDynamicFunction;
 import io.github.chad2li.audit.core.spel.SpelSandbox;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -20,55 +19,56 @@ import java.util.Map;
  */
 public class CollectEngine {
     private static final Logger log = LoggerFactory.getLogger(CollectEngine.class);
-    private static final String COLLECTOR_PREFIX = "#collector.";
-    private static final String TARGET_KEYS = "targetKeys";
+    private static final String COLLECTOR_NAMESPACE = "collector";
 
     private final SpelSandbox sandbox;
-    private final Map<String, AuditCollector> collectors = new HashMap<String, AuditCollector>();
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final CollectorNamespace collectorNamespace;
 
     public CollectEngine(SpelSandbox sandbox, java.util.List<AuditCollector> collectors) {
         this.sandbox = sandbox;
-        if (collectors != null) {
-            for (AuditCollector collector : collectors) {
-                this.collectors.put(collector.key(), collector);
-            }
-        }
+        this.collectorNamespace = new CollectorNamespace(collectors);
+        sandbox.registerFunction(COLLECTOR_NAMESPACE, collectorNamespace);
     }
 
-    @SuppressWarnings("unchecked")
+    /** 兼容入口：直接传入 collect_json 文本（无快照时使用）。 */
     public Map<String, Object> collect(String collectJson, CollectContext context) {
+        return collect(CompiledCollectConfig.parseLenient(collectJson), context);
+    }
+
+    public Map<String, Object> collect(CompiledCollectConfig config, CollectContext context) {
         Map<String, Object> result = new LinkedHashMap<String, Object>();
-        if (collectJson == null || collectJson.trim().isEmpty()) {
+        if (config == null) {
             return result;
         }
-        Map<String, Object> config;
-        try {
-            config = mapper.readValue(collectJson, Map.class);
-        } catch (Exception e) {
+        if (config.isInvalid()) {
             result.put("_meta", Collections.singletonMap("collectErrors",
-                    Collections.singletonMap("collect_json", e.getMessage())));
+                    Collections.singletonMap("collect_json", config.parseError())));
+            return result;
+        }
+        if (config.values().isEmpty()) {
             return result;
         }
         Map<String, Object> variables = variables(context, result);
         Map<String, String> errors = new LinkedHashMap<String, String>();
-        for (Map.Entry<String, Object> entry : config.entrySet()) {
-            String key = entry.getKey();
-            if (TARGET_KEYS.equals(key)) {
-                continue;
+        collectorNamespace.bind(context);
+        try {
+            for (Map.Entry<String, Object> entry : config.values().entrySet()) {
+                String key = entry.getKey();
+                if ("http".equals(key)) {
+                    result.put("http", http(context.getSubject()));
+                    continue;
+                }
+                Object value = entry.getValue();
+                try {
+                    Object evaluated = evaluateValue(value, variables, context);
+                    expand(result, key, evaluated);
+                } catch (RuntimeException e) {
+                    expand(result, key, null);
+                    errors.put(key, e.getMessage());
+                }
             }
-            if ("http".equals(key)) {
-                result.put("http", http(context.getSubject()));
-                continue;
-            }
-            Object value = entry.getValue();
-            try {
-                Object evaluated = evaluateValue(value, variables, context);
-                expand(result, key, evaluated);
-            } catch (RuntimeException e) {
-                expand(result, key, null);
-                errors.put(key, e.getMessage());
-            }
+        } finally {
+            collectorNamespace.clear();
         }
         if (!errors.isEmpty()) {
             Map<String, Object> meta = new LinkedHashMap<String, Object>();
@@ -79,25 +79,20 @@ public class CollectEngine {
         return result;
     }
 
+    /** 兼容入口：直接传入 collect_json 文本。 */
+    public Map<String, Object> targetKeys(String collectJson, CollectContext context,
+                                          Map<String, Object> collected) {
+        return targetKeys(CompiledCollectConfig.parseLenient(collectJson), context, collected);
+    }
+
     /**
      * 求值 targetKeys：名称 -> SpEL 对象，变量 #args/#result/#ctx/#collect。
      * 求值失败的键跳过，不影响其他键与事件构建。
      */
-    @SuppressWarnings("unchecked")
-    public Map<String, Object> targetKeys(String collectJson, CollectContext context,
+    public Map<String, Object> targetKeys(CompiledCollectConfig config, CollectContext context,
                                           Map<String, Object> collected) {
         Map<String, Object> keys = new LinkedHashMap<String, Object>();
-        if (collectJson == null || collectJson.trim().isEmpty()) {
-            return keys;
-        }
-        Map<String, Object> config;
-        try {
-            config = mapper.readValue(collectJson, Map.class);
-        } catch (Exception e) {
-            return keys;
-        }
-        Object targetKeys = config.get(TARGET_KEYS);
-        if (!(targetKeys instanceof Map)) {
+        if (config == null || config.isInvalid() || config.targetKeys().isEmpty()) {
             return keys;
         }
         Map<String, Object> vars = new HashMap<String, Object>();
@@ -107,19 +102,21 @@ public class CollectEngine {
         vars.put("ctx", subjectMap(context.getSubject()));
         vars.put("method", context.getMethod());
         vars.put("collect", collected == null ? new LinkedHashMap<String, Object>() : collected);
-        for (Map.Entry<String, Object> entry : ((Map<String, Object>) targetKeys).entrySet()) {
-            Object expression = entry.getValue();
-            if (!(expression instanceof String)) {
-                continue;
-            }
-            try {
-                Object value = sandbox.evaluate((String) expression, vars);
-                if (value != null) {
-                    keys.put(entry.getKey(), value);
+        collectorNamespace.bind(context);
+        try {
+            for (Map.Entry<String, String> entry : config.targetKeys().entrySet()) {
+                String expression = entry.getValue();
+                try {
+                    Object value = sandbox.evaluate(expression, vars);
+                    if (value != null) {
+                        keys.put(entry.getKey(), value);
+                    }
+                } catch (RuntimeException e) {
+                    log.warn("evaluate targetKeys failed, key={}, expression={}", entry.getKey(), expression, e);
                 }
-            } catch (RuntimeException e) {
-                log.warn("evaluate targetKeys failed, key={}, expression={}", entry.getKey(), expression, e);
             }
+        } finally {
+            collectorNamespace.clear();
         }
         return keys;
     }
@@ -128,65 +125,8 @@ public class CollectEngine {
         if (!(value instanceof String)) {
             return value;
         }
-        String expression = (String) value;
-        if (expression.startsWith(COLLECTOR_PREFIX) && expression.endsWith(")")) {
-            int open = expression.indexOf('(');
-            String key = expression.substring(COLLECTOR_PREFIX.length(), open);
-            AuditCollector collector = collectors.get(key);
-            if (collector == null) {
-                throw new IllegalStateException("collector not found: " + key);
-            }
-            String argText = expression.substring(open + 1, expression.length() - 1).trim();
-            Object[] args = new Object[0];
-            if (!argText.isEmpty()) {
-                List<String> parts = splitArguments(argText);
-                args = new Object[parts.size()];
-                for (int i = 0; i < parts.size(); i++) {
-                    args[i] = sandbox.evaluate(parts.get(i), variables);
-                }
-            }
-            return collector.collect(context, args);
-        }
-        return sandbox.evaluate(expression, variables);
-    }
-
-    /** 按顶层逗号切分 collector 参数，忽略括号/方括号/花括号嵌套与字符串字面量中的逗号。 */
-    private List<String> splitArguments(String text) {
-        List<String> parts = new ArrayList<String>();
-        StringBuilder current = new StringBuilder();
-        int depth = 0;
-        char quote = 0;
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (quote != 0) {
-                current.append(c);
-                if (c == quote) {
-                    if (i + 1 < text.length() && text.charAt(i + 1) == quote) {
-                        current.append(text.charAt(++i));
-                    } else {
-                        quote = 0;
-                    }
-                }
-                continue;
-            }
-            if (c == '\'' || c == '"') {
-                quote = c;
-                current.append(c);
-            } else if (c == '(' || c == '[' || c == '{') {
-                depth++;
-                current.append(c);
-            } else if (c == ')' || c == ']' || c == '}') {
-                depth--;
-                current.append(c);
-            } else if (c == ',' && depth == 0) {
-                parts.add(current.toString().trim());
-                current.setLength(0);
-            } else {
-                current.append(c);
-            }
-        }
-        parts.add(current.toString().trim());
-        return parts;
+        // collector 与普通函数共用统一 SpEL 解析/白名单调用路径（#collector.foo(...)）
+        return sandbox.evaluate((String) value, variables);
     }
 
     private Map<String, Object> variables(CollectContext context, Map<String, Object> result) {
@@ -226,6 +166,39 @@ public class CollectEngine {
             http.put("userAgent", subject.getUserAgent());
         }
         return http;
+    }
+
+    /** 以 SpEL 动态函数命名空间暴露所有 collector；当前 CollectContext 通过线程局部绑定。 */
+    private static final class CollectorNamespace implements SpelDynamicFunction {
+        private final Map<String, AuditCollector> collectors = new HashMap<String, AuditCollector>();
+        private final ThreadLocal<CollectContext> context = new ThreadLocal<CollectContext>();
+
+        private CollectorNamespace(java.util.List<AuditCollector> collectors) {
+            if (collectors != null) {
+                for (AuditCollector collector : collectors) {
+                    if (collector != null && collector.key() != null) {
+                        this.collectors.put(collector.key(), collector);
+                    }
+                }
+            }
+        }
+
+        private void bind(CollectContext value) {
+            context.set(value);
+        }
+
+        private void clear() {
+            context.remove();
+        }
+
+        @Override
+        public Object invoke(String method, Object[] arguments) {
+            AuditCollector collector = collectors.get(method);
+            if (collector == null) {
+                throw new IllegalStateException("collector not found: " + method);
+            }
+            return collector.collect(context.get(), arguments == null ? new Object[0] : arguments);
+        }
     }
 
     @SuppressWarnings("unchecked")

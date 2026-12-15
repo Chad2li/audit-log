@@ -3,8 +3,8 @@ package io.github.chad2li.audit.config.annotation;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.chad2li.audit.core.model.AuditItem;
 import io.github.chad2li.audit.core.model.AuditRule;
-import io.github.chad2li.audit.core.snapshot.ContentHash;
 import io.github.chad2li.audit.core.snapshot.DefaultAuditSnapshot;
+import io.github.chad2li.audit.core.snapshot.SnapshotCompiler;
 import io.github.chad2li.audit.core.spi.AuditConfigSource;
 import io.github.chad2li.audit.core.spi.AuditSnapshot;
 import org.springframework.util.ClassUtils;
@@ -77,7 +77,7 @@ public class AnnotationAuditConfigSource implements AuditConfigSource {
                 AuditItem item = itemsByCode.get(annotation.itemCode());
                 if (item == null) {
                     item = new AuditItem();
-                    item.setId(stableId("item:" + annotation.itemCode()));
+                    item.setId(SnapshotCompiler.stableId("item:" + annotation.itemCode()));
                     item.setItemCode(annotation.itemCode());
                     item.setModule(annotation.module());
                     item.setTitleSpel(emptyToNull(annotation.title()));
@@ -92,7 +92,7 @@ public class AnnotationAuditConfigSource implements AuditConfigSource {
                 }
                 String ruleCode = type.getName() + "#" + method.getName() + "(" + join(argTypes) + ")";
                 AuditRule rule = new AuditRule();
-                rule.setId(stableId("rule:" + ruleCode));
+                rule.setId(SnapshotCompiler.stableId("rule:" + ruleCode));
                 rule.setRuleCode(ruleCode);
                 rule.setItemId(item.getId());
                 rule.setPriority(annotation.priority());
@@ -105,13 +105,13 @@ public class AnnotationAuditConfigSource implements AuditConfigSource {
         }
         Map<Long, AuditItem> items = new LinkedHashMap<Long, AuditItem>();
         for (AuditItem item : itemsByCode.values()) {
-            item.setRevision(ContentHash.revision(canonical(item)));
+            item.setRevision(SnapshotCompiler.revisionOfItem(item));
             items.put(item.getId(), item);
         }
         for (AuditRule rule : rules) {
-            rule.setRevision(ContentHash.revision(canonical(rule)));
+            rule.setRevision(SnapshotCompiler.revisionOfRule(rule));
         }
-        long revision = ContentHash.revision(canonicalSnapshot(items, rules));
+        long revision = SnapshotCompiler.revisionOfSnapshot(items, rules);
         return new DefaultAuditSnapshot(revision, rules,
                 Collections.<String, List<AuditRule>>emptyMap(), items);
     }
@@ -133,54 +133,6 @@ public class AnnotationAuditConfigSource implements AuditConfigSource {
         }
     }
 
-    private String canonical(AuditItem item) {
-        StringBuilder sb = new StringBuilder();
-        append(sb, item.getId());
-        append(sb, item.getItemCode());
-        append(sb, item.getModule());
-        append(sb, item.getTitleSpel());
-        append(sb, item.getContentSpel());
-        append(sb, item.getPriority());
-        append(sb, item.isEnabled());
-        return sb.toString();
-    }
-
-    private String canonical(AuditRule rule) {
-        StringBuilder sb = new StringBuilder();
-        append(sb, rule.getId());
-        append(sb, rule.getRuleCode());
-        append(sb, rule.getItemId());
-        append(sb, rule.getPriority());
-        append(sb, rule.getTargetType());
-        append(sb, rule.getConditionJson());
-        append(sb, rule.getCollectJson());
-        append(sb, rule.isEnabled());
-        return sb.toString();
-    }
-
-    private String canonicalSnapshot(Map<Long, AuditItem> items, List<AuditRule> rules) {
-        List<String> parts = new ArrayList<String>();
-        for (AuditItem item : items.values()) {
-            parts.add("item\u0002" + canonical(item));
-        }
-        for (AuditRule rule : rules) {
-            parts.add("rule\u0002" + canonical(rule));
-        }
-        Collections.sort(parts);
-        StringBuilder sb = new StringBuilder();
-        for (String part : parts) {
-            append(sb, part);
-        }
-        return sb.toString();
-    }
-
-    private void append(StringBuilder sb, Object value) {
-        sb.append('\u0001');
-        if (value != null) {
-            sb.append(value);
-        }
-    }
-
     private boolean isBlank(String value) {
         return value == null || value.trim().isEmpty();
     }
@@ -198,13 +150,5 @@ public class AnnotationAuditConfigSource implements AuditConfigSource {
             sb.append(value);
         }
         return sb.toString();
-    }
-
-    private long stableId(String text) {
-        long hash = 1125899906842597L;
-        for (int i = 0; i < text.length(); i++) {
-            hash = 31 * hash + text.charAt(i);
-        }
-        return hash & Long.MAX_VALUE;
     }
 }

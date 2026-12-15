@@ -21,9 +21,12 @@ class AuditMetricsWiringTest {
         ctx.refresh();
         try {
             AuditEngine engine = ctx.getBean(AuditEngine.class);
-            Field field = AuditEngine.class.getDeclaredField("metrics");
+            Field supportField = AuditEngine.class.getDeclaredField("support");
+            supportField.setAccessible(true);
+            Object support = supportField.get(engine);
+            Field field = support.getClass().getDeclaredField("metrics");
             field.setAccessible(true);
-            assertSame(metrics, field.get(engine));
+            assertSame(metrics, field.get(support));
         } finally {
             ctx.close();
         }

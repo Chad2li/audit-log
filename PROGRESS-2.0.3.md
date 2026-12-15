@@ -18,8 +18,8 @@
 | 8 | 完整集成测试（mvn clean test + test-script） | 完成 | `mvn -o clean test` BUILD SUCCESS（13 模块）；`test-jsqlparser5.sh` PASS；`AUDIT_MYSQL_PASSWORD=123456 bash test-script/run-all.sh` 全部脚本 PASS |
 | 9 | 对照设计文档遗漏复审 | 完成 | 核对 6.x 配置校验、7.x 运行时/指标、8.x DDL/ES mapping、10 测试策略；旧机制（dbLog/maskColumns/conditionBefore/After/DbChangeScope）无代码残留；设计文档补充“十三、2.0.3 实现复核补充”说明 schema/alias 匹配与 hitCap 超限语义 |
 | 10 | README/PROGRESS/版本号更新（2.0.3） | 完成 | 全部 pom 与 README 版本更新为 2.0.3；PROGRESS-2.0.md 追加 2.0.3 记录 |
-| 11 | git commit + push（gitee/github）+ deploy | 进行中 | |
-| 12 | 10 分钟后阿里云拉取验证至成功 | 待办 | |
+| 11 | git commit + push（gitee/github）+ deploy | 完成 | commit `33abb1e` 已推送 gitee/github main；`deploy.sh` BUILD SUCCESS，deploymentId `aa595661-c3b2-4e1c-9541-4ad35071b244` 已校验并自动发布 |
+| 12 | 10 分钟后阿里云拉取验证至成功 | 进行中 | 已启动 `/private/tmp/wait_aliyun_203.sh`：sleep 600s 后轮询阿里云并校验 11 模块构件、dependency:get、SHA1、GPG |
 
 ## 计划外发现
 

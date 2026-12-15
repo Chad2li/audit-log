@@ -91,32 +91,43 @@ public final class RuleConfigParser {
     public static DbRuleConfig parseDb(AuditRule rule) {
         JsonNode root = readObject(rule.getConditionJson(), "condition_json", rule);
         rejectUnknownKeys(root, DB_CONDITION_KEYS, "condition_json", rule);
-        DbRuleConfig config = new DbRuleConfig();
         String table = text(root, "table", rule);
-        if (isBlank(table)) {
-            throw new AuditConfigException("rule " + code(rule) + ": DB rule requires non-empty table");
-        }
-        config.setTable(table.trim());
         JsonNode operations = root.get("operations");
-        if (operations == null || operations.isNull()) {
-            config.setOperations(new ArrayList<String>(DbRuleConfig.ALL_OPERATIONS));
-        } else {
+        List<String> operationList = null;
+        if (operations != null && !operations.isNull()) {
             if (!operations.isArray()) {
                 throw new AuditConfigException("rule " + code(rule)
                         + ": operations must be an array of INSERT/UPDATE/DELETE");
             }
-            if (operations.size() == 0) {
-                throw new AuditConfigException("rule " + code(rule)
-                        + ": operations must not be empty");
-            }
-            Set<String> parsed = new LinkedHashSet<String>();
+            operationList = new ArrayList<String>();
             for (JsonNode node : operations) {
                 if (node == null || !node.isTextual()) {
                     throw new AuditConfigException("rule " + code(rule)
                             + ": operations must contain strings only");
                 }
-                String operation = node.asText();
-                if (!OPERATIONS.contains(operation)) {
+                operationList.add(node.asText());
+            }
+        }
+        return buildDbConfig(table, operationList, text(root, "condition", rule), rule);
+    }
+
+    /** 强类型构造 DB condition 配置并执行统一校验。 */
+    public static DbRuleConfig buildDbConfig(String table, List<String> operations,
+                                             String condition, AuditRule rule) {
+        DbRuleConfig config = new DbRuleConfig();
+        if (isBlank(table)) {
+            throw new AuditConfigException("rule " + code(rule) + ": DB rule requires non-empty table");
+        }
+        config.setTable(table.trim());
+        if (operations == null) {
+            config.setOperations(new ArrayList<String>(DbRuleConfig.ALL_OPERATIONS));
+        } else {
+            if (operations.isEmpty()) {
+                throw new AuditConfigException("rule " + code(rule) + ": operations must not be empty");
+            }
+            Set<String> parsed = new LinkedHashSet<String>();
+            for (String operation : operations) {
+                if (operation == null || !OPERATIONS.contains(operation)) {
                     throw new AuditConfigException("rule " + code(rule)
                             + ": unknown operation: " + operation);
                 }
@@ -124,7 +135,7 @@ public final class RuleConfigParser {
             }
             config.setOperations(new ArrayList<String>(parsed));
         }
-        config.setCondition(text(root, "condition", rule));
+        config.setCondition(condition);
         validateSpel(config.getCondition(), "condition", rule);
         return config;
     }
@@ -132,11 +143,40 @@ public final class RuleConfigParser {
     public static DbCollectConfig parseDbCollect(AuditRule rule) {
         JsonNode root = readObject(rule.getCollectJson(), "collect_json", rule);
         rejectUnknownKeys(root, DB_COLLECT_KEYS, "collect_json", rule);
-        DbCollectConfig config = new DbCollectConfig();
         List<String> include = stringList(root, "includeColumns", false, rule);
-        config.setIncludeColumns(include);
-        config.setIgnoreColumns(stringList(root, "ignoreColumns", false, rule));
+        List<String> ignore = stringList(root, "ignoreColumns", false, rule);
         String primaryKey = text(root, "primaryKey", rule);
+        Integer maxRows = null;
+        JsonNode maxRowsNode = root.get("maxRows");
+        if (maxRowsNode != null && !maxRowsNode.isNull()) {
+            if (!maxRowsNode.isIntegralNumber()) {
+                throw new AuditConfigException("rule " + code(rule)
+                        + ": maxRows must be a positive integer");
+            }
+            maxRows = Integer.valueOf(maxRowsNode.asInt());
+        }
+        List<String> targetKeys = null;
+        JsonNode targetKeysNode = root.get("targetKeys");
+        if (targetKeysNode != null && !targetKeysNode.isNull()) {
+            targetKeys = stringList(root, "targetKeys", true, rule);
+            if (targetKeys == null || targetKeys.isEmpty()) {
+                throw new AuditConfigException("rule " + code(rule)
+                        + ": targetKeys must be a non-empty array of column names");
+            }
+        }
+        return buildDbCollectConfig(include, ignore, primaryKey, maxRows, targetKeys, rule);
+    }
+
+    /** 强类型构造 DB collect 配置并执行统一校验。 */
+    public static DbCollectConfig buildDbCollectConfig(List<String> includeColumns,
+                                                       List<String> ignoreColumns,
+                                                       String primaryKey,
+                                                       Integer maxRows,
+                                                       List<String> targetKeys,
+                                                       AuditRule rule) {
+        DbCollectConfig config = new DbCollectConfig();
+        config.setIncludeColumns(includeColumns);
+        config.setIgnoreColumns(ignoreColumns);
         if (primaryKey != null) {
             if (isBlank(primaryKey)) {
                 throw new AuditConfigException("rule " + code(rule) + ": primaryKey must not be blank");
@@ -145,33 +185,26 @@ public final class RuleConfigParser {
         } else {
             config.setPrimaryKey(DbCollectConfig.DEFAULT_PRIMARY_KEY);
         }
-        JsonNode maxRows = root.get("maxRows");
-        if (maxRows != null && !maxRows.isNull()) {
-            if (!maxRows.isIntegralNumber()) {
-                throw new AuditConfigException("rule " + code(rule)
-                        + ": maxRows must be a positive integer");
-            }
-            int value = maxRows.asInt();
+        if (maxRows != null) {
+            int value = maxRows.intValue();
             if (value <= 0) {
                 throw new AuditConfigException("rule " + code(rule)
                         + ": maxRows must be a positive integer");
             }
             config.setMaxRows(Integer.valueOf(Math.min(value, 10000)));
         }
-        JsonNode targetKeys = root.get("targetKeys");
-        if (targetKeys != null && !targetKeys.isNull()) {
-            List<String> keys = stringList(root, "targetKeys", true, rule);
-            if (keys == null || keys.isEmpty()) {
+        if (targetKeys != null) {
+            if (targetKeys.isEmpty()) {
                 throw new AuditConfigException("rule " + code(rule)
                         + ": targetKeys must be a non-empty array of column names");
             }
-            for (String key : keys) {
+            for (String key : targetKeys) {
                 if (isBlank(key)) {
                     throw new AuditConfigException("rule " + code(rule)
                             + ": targetKeys contains blank column name");
                 }
             }
-            config.setTargetKeys(keys);
+            config.setTargetKeys(new ArrayList<String>(targetKeys));
         }
         return config;
     }

@@ -49,25 +49,12 @@ class TableAuditEngineTest {
 
     private TableAuditEngine engine(List<AuditRule> rules, Map<Long, AuditItem> items,
                                     final List<AuditEvent> events, final List<String> metricNames) {
-        final AuditSnapshot snapshot = new DefaultAuditSnapshot(1L, rules,
-                Collections.<String, List<AuditRule>>emptyMap(), items);
-        SnapshotManager manager = new SnapshotManager(Collections.<AuditConfigSource>singletonList(
-                new AuditConfigSource() {
-                    @Override public String name() { return "test"; }
-                    @Override public AuditSnapshot load() { return snapshot; }
-                }));
+        AuditSnapshot snapshot = EngineTestSupport.snapshot(1L, rules, items);
+        SnapshotManager manager = EngineTestSupport.manager(snapshot);
         SpelSandbox sandbox = new SpelSandbox();
-        AuditContextProvider provider = new AuditContextProvider() {
-            @Override public AuditSubject current() {
-                AuditSubject subject = new AuditSubject();
-                subject.setTenantId("");
-                subject.setOperatorName("张三");
-                return subject;
-            }
-        };
-        AuditEventPublisher publisher = new AuditEventPublisher(new AuditDispatcher() {
-            @Override public void dispatch(AuditEvent event) { events.add(event); }
-        }, DeliveryPolicy.ALWAYS);
+        AuditContextProvider provider = EngineTestSupport.contextProvider(
+                EngineTestSupport.subject("", "张三"));
+        AuditEventPublisher publisher = EngineTestSupport.publisher(events);
         AuditMetrics metrics = null;
         if (metricNames != null) {
             metrics = new AuditMetrics() {

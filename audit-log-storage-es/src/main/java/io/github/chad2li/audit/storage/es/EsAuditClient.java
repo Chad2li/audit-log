@@ -28,6 +28,16 @@ public interface EsAuditClient {
     long deleteByCreatedAtBefore(String index, long cutoffEpochMillis, int maxDocs);
 
     /**
+     * 与 {@link #deleteByCreatedAtBefore} 相同，但返回版本冲突等结构化信息。
+     *
+     * <p>默认实现兼容旧客户端：只调用旧方法并报告零冲突。实现方应在 delete-by-query
+     * 出现 failures、search failures 或超时时抛出 {@link EsAuditClientException}。</p>
+     */
+    default EsDeleteResult deleteByCreatedAtBeforeDetailed(String index, long cutoffEpochMillis, int maxDocs) {
+        return EsDeleteResult.deletedOnly(deleteByCreatedAtBefore(index, cutoffEpochMillis, maxDocs));
+    }
+
+    /**
      * 判断索引是否存在。
      *
      * @param index 索引名

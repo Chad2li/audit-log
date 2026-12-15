@@ -29,6 +29,9 @@ final class StubEsServer implements AutoCloseable {
     volatile String createIndexResponse = "{\"acknowledged\":true,\"shards_acknowledged\":true,"
             + "\"index\":\"audit_log\"}";
     volatile long deleted = 0L;
+    volatile long versionConflicts = 0L;
+    volatile boolean timedOut = false;
+    volatile String deleteFailures = "[]";
 
     StubEsServer() throws IOException {
         this.server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -63,10 +66,11 @@ final class StubEsServer implements AutoCloseable {
                 send(exchange, deleteStatus, errorBody("delete boom", deleteStatus));
                 return;
             }
-            send(exchange, 200, "{\"took\":1,\"timed_out\":false,\"total\":" + deleted + ",\"deleted\":" + deleted
-                    + ",\"batches\":1,\"version_conflicts\":0,\"noops\":0,"
-                    + "\"retries\":{\"bulk\":0,\"search\":0},\"throttled_millis\":0,"
-                    + "\"requests_per_second\":-1.0,\"throttled_until_millis\":0,\"failures\":[]}");
+            send(exchange, 200, "{\"took\":1,\"timed_out\":" + timedOut + ",\"total\":" + deleted
+                    + ",\"deleted\":" + deleted + ",\"batches\":1,\"version_conflicts\":" + versionConflicts
+                    + ",\"noops\":0,\"retries\":{\"bulk\":0,\"search\":0},\"throttled_millis\":0,"
+                    + "\"requests_per_second\":-1.0,\"throttled_until_millis\":0,\"failures\":"
+                    + deleteFailures + "}");
         } else if ("HEAD".equals(method)) {
             exchange.getResponseHeaders().add("X-Elastic-Product", "Elasticsearch");
             exchange.sendResponseHeaders(indexHeadStatus, -1);

@@ -2,6 +2,7 @@ package io.github.chad2li.audit.storage.db;
 
 import io.github.chad2li.audit.core.model.AuditEvent;
 import io.github.chad2li.audit.core.spi.CleanResult;
+import io.github.chad2li.audit.core.spi.CleanupPolicy;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
@@ -13,6 +14,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JdbcAuditCleanerTest {
     private static final long DAY = 24L * 60L * 60L * 1000L;
@@ -58,4 +60,30 @@ class JdbcAuditCleanerTest {
         assertThrows(IllegalArgumentException.class,
                 () -> new JdbcAuditCleaner(jdbc, 180).cleanBefore(System.currentTimeMillis() + 10000L, 10));
     }
+    @Test
+    void policyMaxBatchesStopsAndMarksTruncated() {
+        java.util.List<AuditEvent> events = new java.util.ArrayList<AuditEvent>();
+        for (int i = 0; i < 5; i++) {
+            events.add(old("bulk" + i));
+        }
+        store.write(events);
+        JdbcAuditCleaner cleaner = new JdbcAuditCleaner(jdbc, 180, 2);
+
+        CleanResult first = cleaner.cleanBefore(System.currentTimeMillis() - 180L * DAY,
+                new CleanupPolicy(2, 2));
+
+        assertEquals(4, first.getDeleted());
+        assertEquals(2, first.getBatches());
+        assertTrue(first.isTruncated());
+        assertEquals(Integer.valueOf(1),
+                jdbc.queryForObject("SELECT COUNT(*) FROM audit_log", Integer.class));
+
+        CleanResult rest = cleaner.cleanBefore(System.currentTimeMillis() - 180L * DAY,
+                new CleanupPolicy(2, 10));
+        assertEquals(1, rest.getDeleted());
+        org.junit.jupiter.api.Assertions.assertFalse(rest.isTruncated());
+        assertEquals(Integer.valueOf(0),
+                jdbc.queryForObject("SELECT COUNT(*) FROM audit_log_extra", Integer.class));
+    }
+
 }

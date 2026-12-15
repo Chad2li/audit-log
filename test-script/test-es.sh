@@ -4,7 +4,8 @@
 # 设置 AUDIT_ES_HOST / AUDIT_ES_PORT 时只测试指定地址。
 # 无可用 ES 时返回 77（SKIP）。
 set -uo pipefail
-cd "$(dirname "$0")/.."
+source "$(dirname "$0")/lib.sh"
+cd_repo_root
 
 HOST="${AUDIT_ES_HOST:-127.0.0.1}"
 if [ -n "${AUDIT_ES_PORT:-}" ]; then
@@ -19,7 +20,12 @@ failed=0
 for PORT in "${PORTS[@]}"; do
   BASE="http://${HOST}:${PORT}"
   INFO="$(curl -fsS -m 3 "$BASE/" 2>/dev/null)" || {
-    printf 'SKIP es at %s: cannot reach\n' "$BASE"
+    if [ "${AUDIT_REQUIRE_REAL:-0}" = "1" ]; then
+      printf 'FAIL es at %s: cannot reach (real environment required)\n' "$BASE" >&2
+      failed=$((failed + 1))
+    else
+      printf 'SKIP es at %s: cannot reach\n' "$BASE"
+    fi
     continue
   }
   VERSION="$(printf '%s' "$INFO" | sed -n 's/.*"number"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
@@ -57,10 +63,7 @@ for PORT in "${PORTS[@]}"; do
     continue
   fi
   tested=$((tested + 1))
-  if [ ! -f "$REPORT" ] || ! grep -Eq 'tests="[1-9][0-9]*"' "$REPORT"; then
-    echo "ERROR: ${TEST} did not run; refusing a 0-test success" >&2
-    failed=$((failed + 1))
-  fi
+  assert_report_ran "$REPORT" || failed=$((failed + 1))
 done
 
 if [ "$failed" -ne 0 ]; then
@@ -68,7 +71,6 @@ if [ "$failed" -ne 0 ]; then
   exit 1
 fi
 if [ "$tested" -eq 0 ]; then
-  echo "SKIP es integration: no supported Elasticsearch reachable"
-  exit 77
+  skip_test "es integration: no supported Elasticsearch reachable"
 fi
 echo "ES integration passed for $tested cluster(s)"

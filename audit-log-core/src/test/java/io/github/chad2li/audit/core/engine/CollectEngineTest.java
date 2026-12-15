@@ -86,7 +86,6 @@ class CollectEngineTest {
         io.github.chad2li.audit.core.spi.AuditCollector collector =
                 new io.github.chad2li.audit.core.spi.AuditCollector() {
                     @Override public String key() { return "join"; }
-                    @Override public Object collect(CollectContext c) { return null; }
                     @Override public Object collect(CollectContext c, Object[] args) {
                         captured.add(args.length);
                         for (Object arg : args) {

@@ -4,7 +4,8 @@
 # UPDATE/DELETE 超限 rowCount（WHERE 列被修改）。
 # 默认连接 127.0.0.1:13306；密码通过 AUDIT_MYSQL_PASSWORD 提供；不可连接时 SKIP。
 set -uo pipefail
-cd "$(dirname "$0")/.."
+source "$(dirname "$0")/lib.sh"
+cd_repo_root
 
 HOST="${AUDIT_MYSQL_HOST:-127.0.0.1}"
 PORT="${AUDIT_MYSQL_PORT:-13306}"
@@ -12,24 +13,12 @@ USER="${AUDIT_MYSQL_USER:-root}"
 PASS="${AUDIT_MYSQL_PASSWORD:-}"
 DB="${AUDIT_MYSQL_EDGE_DB:-audit_log_it_mysql_edge}"
 
-case "$DB" in
-  audit_log_it_*) ;;
-  *) echo "refuse to drop non-test database: $DB" >&2; exit 1 ;;
-esac
-if ! printf '%s' "$DB" | grep -Eq '^audit_log_it_[A-Za-z0-9_]+$'; then
-  echo "refuse to drop database with unsafe name: $DB" >&2
-  exit 1
+require_test_db_name "$DB"
+mysql_init_cmd "$HOST" "$PORT" "$USER"
+if ! mysql_can_connect "$PASS"; then
+  skip_test "mysql edge verification: cannot connect to ${HOST}:${PORT}"
 fi
-
-MYSQL=(mysql -h"$HOST" -P"$PORT" -u"$USER" --connect-timeout=5)
-if ! MYSQL_PWD="$PASS" "${MYSQL[@]}" -e "SELECT 1" >/dev/null 2>&1; then
-  echo "SKIP mysql edge verification: cannot connect to ${HOST}:${PORT}"
-  exit 77
-fi
-
-MYSQL_PWD="$PASS" "${MYSQL[@]}" \
-  -e "DROP DATABASE IF EXISTS \`${DB}\`; CREATE DATABASE \`${DB}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;" \
-  || exit 1
+mysql_reset_db "$PASS" "$DB" || exit 1
 
 URL="jdbc:mysql://${HOST}:${PORT}/${DB}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&characterEncoding=utf8"
 REPORT="audit-log-demo/target/surefire-reports/TEST-com.demo.RealMysqlEdgeVerificationTest.xml"
@@ -44,13 +33,10 @@ mvn -o -q -pl audit-log-demo -am test \
   -Daudit.test.datasource.username="$USER" \
   -Daudit.test.datasource.password="$PASS" \
   -Daudit.test.schema=classpath:schema-mysql.sql || exit $?
-if [ ! -f "$REPORT" ] || ! grep -Eq 'tests="[1-9][0-9]*"' "$REPORT"; then
-  echo "ERROR: $REPORT did not run; refusing a 0-test success" >&2
-  exit 1
-fi
+assert_report_ran "$REPORT" || exit 1
 
 query() {
-  MYSQL_PWD="$PASS" "${MYSQL[@]}" -N -B "$DB" -e "$1"
+  mysql_query "$PASS" "$DB" "$1"
 }
 row_query() {
   query "SELECT $1 FROM audit_log l JOIN audit_log_extra e ON e.event_id=l.event_id WHERE l.id=$2"
@@ -61,13 +47,8 @@ json_field() {
 
 failures=0
 check() {
-  local label="$1" expected="$2" actual="$3"
-  if [ "$actual" = "$expected" ]; then
-    printf 'OK   %s = %s\n' "$label" "$actual"
-  else
-    printf 'FAIL %s: expected [%s], actual [%s]\n' "$label" "$expected" "$actual" >&2
-    failures=$((failures + 1))
-  fi
+  check_eq "$1" "$2" "$3"
+  failures=$CHECK_FAILURES
 }
 
 echo "== MySQL 边缘场景逐条比对 =="

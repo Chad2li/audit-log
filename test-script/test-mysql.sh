@@ -8,7 +8,8 @@
 #   2. RealMysqlRowVerificationTest：生成 4 条确定性审计记录；
 #   3. 用 mysql 客户端逐列核对这 4 条记录（METHOD/DB、content_json、target_key_json 等）。
 set -uo pipefail
-cd "$(dirname "$0")/.."
+source "$(dirname "$0")/lib.sh"
+cd_repo_root
 
 HOST="${AUDIT_MYSQL_HOST:-127.0.0.1}"
 PORT="${AUDIT_MYSQL_PORT:-13306}"
@@ -16,24 +17,12 @@ USER="${AUDIT_MYSQL_USER:-root}"
 PASS="${AUDIT_MYSQL_PASSWORD:-}"
 DB="${AUDIT_MYSQL_DB:-audit_log_it_mysql}"
 
-case "$DB" in
-  audit_log_it_*) ;;
-  *) echo "refuse to drop non-test database: $DB" >&2; exit 1 ;;
-esac
-if ! printf '%s' "$DB" | grep -Eq '^audit_log_it_[A-Za-z0-9_]+$'; then
-  echo "refuse to drop database with unsafe name: $DB" >&2
-  exit 1
+require_test_db_name "$DB"
+mysql_init_cmd "$HOST" "$PORT" "$USER"
+if ! mysql_can_connect "$PASS"; then
+  skip_test "mysql integration: cannot connect to ${HOST}:${PORT}"
 fi
-
-MYSQL=(mysql -h"$HOST" -P"$PORT" -u"$USER" --connect-timeout=5)
-if ! MYSQL_PWD="$PASS" "${MYSQL[@]}" -e "SELECT 1" >/dev/null 2>&1; then
-  echo "SKIP mysql integration: cannot connect to ${HOST}:${PORT}"
-  exit 77
-fi
-
-MYSQL_PWD="$PASS" "${MYSQL[@]}" \
-  -e "DROP DATABASE IF EXISTS \`${DB}\`; CREATE DATABASE \`${DB}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;" \
-  || exit 1
+mysql_reset_db "$PASS" "$DB" || exit 1
 
 URL="jdbc:mysql://${HOST}:${PORT}/${DB}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&characterEncoding=utf8"
 MVN_ARGS=(
@@ -60,25 +49,17 @@ echo "== MySQL 逐条数据验证测试 =="
 mvn "${MVN_ARGS[@]}" -Dtest=RealMysqlRowVerificationTest || exit $?
 
 for report in "${REPORTS[@]}"; do
-  if [ ! -f "$report" ] || ! grep -Eq 'tests="[1-9][0-9]*"' "$report"; then
-    echo "ERROR: $report did not run; refusing a 0-test success" >&2
-    exit 1
-  fi
+  assert_report_ran "$report" || exit 1
 done
 
 query() {
-  MYSQL_PWD="$PASS" "${MYSQL[@]}" -N -B "$DB" -e "$1"
+  mysql_query "$PASS" "$DB" "$1"
 }
 
 failures=0
 check() {
-  local label="$1" expected="$2" actual="$3"
-  if [ "$actual" = "$expected" ]; then
-    printf 'OK   %s = %s\n' "$label" "$actual"
-  else
-    printf 'FAIL %s: expected [%s], actual [%s]\n' "$label" "$expected" "$actual" >&2
-    failures=$((failures + 1))
-  fi
+  check_eq "$1" "$2" "$3"
+  failures=$CHECK_FAILURES
 }
 
 echo "== MySQL 原始数据逐条比对 =="

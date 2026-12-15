@@ -135,4 +135,34 @@ class ElasticsearchJavaEsAuditClientTest {
                 () -> client.indexExists("audit_log"));
         assertTrue(e.getMessage().contains("check index existence failed"), e.getMessage());
     }
+    @Test
+    void deleteDetailedReportsVersionConflicts() {
+        server.deleted = 3L;
+        server.versionConflicts = 2L;
+
+        io.github.chad2li.audit.storage.es.EsDeleteResult result =
+                client.deleteByCreatedAtBeforeDetailed("audit_log", 1000L, 5);
+
+        assertEquals(3L, result.getDeleted());
+        assertEquals(2L, result.getVersionConflicts());
+    }
+
+    @Test
+    void deleteTimeoutIsWrapped() {
+        server.timedOut = true;
+
+        EsAuditClientException e = assertThrows(EsAuditClientException.class,
+                () -> client.deleteByCreatedAtBeforeDetailed("audit_log", 1000L, 5));
+        assertTrue(e.getMessage().contains("timed out"), e.getMessage());
+    }
+
+    @Test
+    void deleteFailuresAreWrapped() {
+        server.deleteFailures = "[{\"index\":\"audit_log\",\"id\":\"1\",\"status\":409,\"cause\":{\"type\":\"version_conflict_engine_exception\",\"reason\":\"delete boom\"}}]";
+
+        EsAuditClientException e = assertThrows(EsAuditClientException.class,
+                () -> client.deleteByCreatedAtBeforeDetailed("audit_log", 1000L, 5));
+        assertTrue(e.getMessage().contains("failures"), e.getMessage());
+    }
+
 }

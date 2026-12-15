@@ -20,6 +20,7 @@ public class AuditProperties {
     private Cache cache = new Cache();
     private Config config = new Config();
     private TableAudit tableAudit = new TableAudit();
+    private long refreshIntervalMillis = 0L;
 
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
@@ -51,6 +52,11 @@ public class AuditProperties {
     public void setConfig(Config config) { this.config = config; }
     public TableAudit getTableAudit() { return tableAudit; }
     public void setTableAudit(TableAudit tableAudit) { this.tableAudit = tableAudit; }
+    /** 快照周期刷新间隔（毫秒）；0 表示不启动定时刷新，仍可手工调用 SnapshotRefresher。 */
+    public long getRefreshIntervalMillis() { return refreshIntervalMillis; }
+    public void setRefreshIntervalMillis(long refreshIntervalMillis) {
+        this.refreshIntervalMillis = refreshIntervalMillis;
+    }
 
     public static class Retention {
         private int days = 180;

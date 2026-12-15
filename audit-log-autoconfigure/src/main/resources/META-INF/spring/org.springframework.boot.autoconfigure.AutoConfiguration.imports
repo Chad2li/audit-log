@@ -1,6 +1,4 @@
 io.github.chad2li.audit.autoconfigure.AuditCoreAutoConfiguration
 io.github.chad2li.audit.autoconfigure.AuditAdvisorAutoConfiguration
-io.github.chad2li.audit.autoconfigure.AuditAnnotationAutoConfiguration
-io.github.chad2li.audit.autoconfigure.AuditJdbcConfigAutoConfiguration
-io.github.chad2li.audit.autoconfigure.AuditMybatisAutoConfiguration
+io.github.chad2li.audit.autoconfigure.AuditJdbcConfigMissingAutoConfiguration
 io.github.chad2li.audit.autoconfigure.AuditStorageAutoConfiguration
