@@ -25,13 +25,16 @@
 | 15 | 架构低4：core Spring 适配层依赖边界（拆分或文档明确） | 已完成| 新增 core 三个 `package-info.java` 边界说明，并在 `docs/MIGRATION.md` 汇总|
 | 16 | 完整单元/集成测试 + 真实 MySQL 逐条比对 + ES7/ES8 验证 | 已完成 | `mvn -o clean test` BUILD SUCCESS；`AUDIT_REQUIRE_REAL=1 AUDIT_MYSQL_PASSWORD=... run-all.sh` 24 个脚本全部 PASS；真实 MySQL 4 行/10 行逐条比对 PASS；真实 ES 7.17.29/8.19.26 集成测试 PASS |
 | 17 | 设计文档遗漏复审与进度/README 更新 | 已完成 | 设计文档新增“十四、2.0.4 实现复核补充”；README 更新模块归属、刷新配置、测试/CI 与 ES flattened 边界；本进度文档更新 |
-| 18 | git commit + push（gitee/github）+ deploy 2.0.4 | 待办 | |
-| 19 | 10 分钟后阿里云拉取验证至成功 | 待办 | |
+| 18 | git commit + push（gitee/github）+ deploy 2.0.4 | 已完成 | commit `4379ac8`；gitee main 已推送；github SSH 22 不通，改用 443 端口推送 `4379ac8` 成功；Central deploymentId `30da1f4c-6ea9-4e87-9233-e51d5760093c`，bundle 上传并校验通过、等待自动发布 |
+| 19 | 10 分钟后阿里云拉取验证至成功 | 已完成 | Central 21:44:23 起 11 个模块全部 200；阿里云主制品 22:11 起可达、classifier 约 01:29 起同步完成。最终校验：阿里云 public 仓库 11 个模块 × 6 个制品共 66 个 HTTP 200；隔离仓库（`_remote.repositories` 确认 `>alimaven=`）`dependency:get` 全部 rc=0；jar/pom/sources/javadoc 的 SHA1 与本地构建一致；jar/pom/sources/javadoc 的 `.asc` GPG 校验全部 OK；结果 `fail=0`（日志 `/private/tmp/aliyun-verify-2.0.4-final.log`、`/private/tmp/verify_aliyun_204_classifiers.out`） |
 
 ## 计划外发现
 
-- 2.0.3 发布后 Central 可见但截至 17:56 CST 阿里云仍未同步（404）；2.0.4 发布验证将采用新的轮询与缓存穿透检查，并记录实际同步耗时。
+- 2.0.3 发布后 Central 可见但截至 17:56 CST 阿里云仍未同步（404）；2.0.4 复现相同现象：deploy 完成于 21:29:35，Central 于 21:44:23 起 11 个模块全部可见，阿里云主制品到 22:11 才出现，sources/javadoc classifier 延迟到约 01:29（次日）才全部同步完成。10 分钟轮询窗口内全部 404 属阿里云同步延迟，不是发布失败；持续重试直至全部制品可拉取并校验通过。
+- 设计文档 8.3 的 ES `targetKeyJson` 低版本 `object(enabled=false)` 回退未实现；当前真实 ES7 7.17.29 / ES8 8.19.26 均支持 `flattened` 并已实测检索，已在 README 作为已知限制记录。
+- 阿里云校验脚本初版 classifier 文件名误拼接为 `-2.0.4.sources.jar`（应为 `-2.0.4-sources.jar`）导致假 404，修正后 66 个制品全部校验通过。
 
 ## 待确认事项
 
 - 用户消息写“es6/7”，仓库仅有 ES7/ES8 存储模块，沿用既有决策：真实验证覆盖 ES7（9200）与 ES8（9201）。
+- 无其他待确认事项；2.0.4 已发布并完成阿里云拉取验证。
