@@ -91,6 +91,13 @@ class AuditAutoConfigurationSlicesTest {
     }
 
     @Test
+    void advisorAutoConfigurationDoesNotForceAspectJProxyTargetClass() {
+        assertFalse(AuditAdvisorAutoConfiguration.class
+                        .isAnnotationPresent(org.springframework.context.annotation.EnableAspectJAutoProxy.class),
+                "auto-configuration must not enable AspectJ proxying or force CGLIB on the host");
+    }
+
+    @Test
     void importsFileListsAllConfigurationClasses() throws Exception {
         String resource = "META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports";
         try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(

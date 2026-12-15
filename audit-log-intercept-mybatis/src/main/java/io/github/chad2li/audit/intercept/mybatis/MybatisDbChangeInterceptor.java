@@ -85,7 +85,7 @@ public class MybatisDbChangeInterceptor implements Interceptor {
         if (table == null) {
             return invocation.proceed();
         }
-        if (AUDIT_TABLES.contains(table.toLowerCase(Locale.ROOT))) {
+        if (AUDIT_TABLES.contains(bareTableName(table).toLowerCase(Locale.ROOT))) {
             engine.recordSkipped();
             return invocation.proceed();
         }
@@ -103,11 +103,19 @@ public class MybatisDbChangeInterceptor implements Interceptor {
         }
 
         List<Map<String, Object>> originals = Collections.emptyList();
+        int preCount = -1;
         if (SqlCommandType.UPDATE == ms.getSqlCommandType()
                 || SqlCommandType.DELETE == ms.getSqlCommandType()) {
             try {
                 Connection connection = connection(invocation);
                 originals = SqlSupport.query(connection, parsed, boundSql, parameter, plan.getFetchLimit());
+                if (originals.size() >= plan.getFetchLimit()) {
+                    try {
+                        preCount = SqlSupport.count(connection, parsed, boundSql, parameter);
+                    } catch (Exception e) {
+                        log.warn("count original rows failed, table={}, operation={}", table, operation, e);
+                    }
+                }
             } catch (Exception e) {
                 engine.recordSkipped();
                 log.warn("query original rows failed, table={}, operation={}", table, operation, e);
@@ -119,25 +127,43 @@ public class MybatisDbChangeInterceptor implements Interceptor {
         }
 
         Object result = invocation.proceed();
+        int affected = affectedRows(result);
 
         try {
             Connection connection = connection(invocation);
             List<DbRowChange> rows = new ArrayList<DbRowChange>();
             int totalRows;
             if (SqlCommandType.INSERT == ms.getSqlCommandType()) {
-                totalRows = collectInsert(ms, parsed, boundSql, parameter, plan, rows);
+                int mappedRows = collectInsert(ms, parsed, boundSql, parameter, plan, rows);
+                if (affected >= 0) {
+                    if (affected == 0) {
+                        rows.clear();
+                        totalRows = 0;
+                    } else {
+                        if (affected < rows.size()) {
+                            log.warn("insert affected rows less than mapped rows, table={}, affected={}, mapped={}",
+                                    table, affected, rows.size());
+                            rows = filterInsertedRows(connection, parsed, plan, rows);
+                            if (rows.size() > affected) {
+                                rows = new ArrayList<DbRowChange>(rows.subList(0, affected));
+                            }
+                        }
+                        totalRows = affected;
+                    }
+                } else {
+                    totalRows = mappedRows;
+                }
             } else if (SqlCommandType.DELETE == ms.getSqlCommandType()) {
-                totalRows = totalRows(connection, parsed, boundSql, parameter,
-                        originals.size(), plan.getFetchLimit());
+                totalRows = resolveTotalRows(affected, preCount, originals.size(), plan.getFetchLimit());
                 for (Map<String, Object> original : originals) {
                     rows.add(new DbRowChange(table, "DELETE", original,
                             new LinkedHashMap<String, Object>(), new LinkedHashMap<String, Object>()));
                 }
             } else {
-                totalRows = totalRows(connection, parsed, boundSql, parameter,
-                        originals.size(), plan.getFetchLimit());
+                totalRows = resolveTotalRows(affected, preCount, originals.size(), plan.getFetchLimit());
                 for (Map<String, Object> original : originals) {
-                    Map<String, Object> updated = queryUpdated(connection, parsed, original, plan.getPrimaryKey());
+                    Map<String, Object> updated = queryUpdated(connection, parsed, boundSql, parameter,
+                            original, plan.getPrimaryKey());
                     if (updated == null) {
                         engine.recordMissing();
                         continue;
@@ -157,6 +183,18 @@ public class MybatisDbChangeInterceptor implements Interceptor {
         return result;
     }
 
+    private String bareTableName(String table) {
+        int dot = table.lastIndexOf('.');
+        return dot >= 0 ? table.substring(dot + 1) : table;
+    }
+
+    private int affectedRows(Object result) {
+        if (result instanceof Number) {
+            return ((Number) result).intValue();
+        }
+        return -1;
+    }
+
     private String operation(SqlCommandType type) {
         if (type == SqlCommandType.INSERT) {
             return "INSERT";
@@ -174,18 +212,14 @@ public class MybatisDbChangeInterceptor implements Interceptor {
         return ((Executor) invocation.getTarget()).getTransaction().getConnection();
     }
 
-    private int totalRows(Connection connection, SqlSupport.ParsedSql parsed, BoundSql boundSql,
-                          Object parameter, int fetched, int fetchLimit) {
-        if (fetched < fetchLimit) {
-            return fetched;
+    private int resolveTotalRows(int affected, int preCount, int fetched, int fetchLimit) {
+        if (affected >= 0) {
+            return affected;
         }
-        try {
-            int count = SqlSupport.count(connection, parsed, boundSql, parameter);
-            return Math.max(count, fetched);
-        } catch (Exception e) {
-            log.warn("count affected rows failed, table={}", parsed.table, e);
-            return fetched + 1;
+        if (preCount >= 0) {
+            return Math.max(preCount, fetched);
         }
+        return fetched < fetchLimit ? fetched : fetched + 1;
     }
 
     private int collectInsert(MappedStatement ms, SqlSupport.ParsedSql parsed, BoundSql boundSql,
@@ -263,17 +297,125 @@ public class MybatisDbChangeInterceptor implements Interceptor {
         return dot >= 0 ? property.substring(dot + 1) : property;
     }
 
+    /**
+     * INSERT IGNORE 等部分行被忽略时，按主键回查现有行并与插入值比较，剔除明显未插入的行。
+     * 无法判定（无主键值或回查失败）时保守保留。
+     */
+    private List<DbRowChange> filterInsertedRows(Connection connection, SqlSupport.ParsedSql parsed,
+                                                 DbPlan plan, List<DbRowChange> rows) {
+        String tableRef = parsed.tableRef != null ? parsed.tableRef : parsed.table;
+        String primaryKey = plan.getPrimaryKey();
+        List<DbRowChange> kept = new ArrayList<DbRowChange>();
+        for (DbRowChange row : rows) {
+            Map<String, Object> inserted = row.getUpdated();
+            Object key = valueIgnoreCase(inserted, primaryKey);
+            if (key == null) {
+                kept.add(row);
+                continue;
+            }
+            Map<String, Object> existing;
+            try {
+                existing = SqlSupport.queryById(connection, tableRef, primaryKey, key);
+            } catch (Exception e) {
+                log.warn("query inserted row failed, table={}, primaryKey={}, value={}",
+                        parsed.table, primaryKey, key, e);
+                kept.add(row);
+                continue;
+            }
+            if (existing == null) {
+                continue;
+            }
+            boolean matches = true;
+            for (Map.Entry<String, Object> entry : inserted.entrySet()) {
+                Object expected = entry.getValue();
+                if (expected == null) {
+                    continue;
+                }
+                Object actual = valueIgnoreCase(existing, entry.getKey());
+                if (!DbValueComparators.defaultEquals(expected, actual)) {
+                    matches = false;
+                    break;
+                }
+            }
+            if (matches) {
+                kept.add(row);
+            }
+        }
+        return kept;
+    }
+
     private Map<String, Object> queryUpdated(Connection connection, SqlSupport.ParsedSql parsed,
+                                             BoundSql boundSql, Object parameter,
                                              Map<String, Object> original, String primaryKey) {
+        String tableRef = parsed.tableRef != null ? parsed.tableRef : parsed.table;
+        if (containsIgnoreCase(parsed.updateColumns, primaryKey)) {
+            Object newId = updatedValue(parsed, boundSql, parameter, primaryKey);
+            if (newId != null) {
+                Map<String, Object> found = SqlSupport.queryById(connection, tableRef, primaryKey, newId);
+                if (found != null) {
+                    return found;
+                }
+            }
+            // 主键变化后用未修改的原始列定位新行；都失败时至少用新主键合成更新行，
+            // 避免整条事件被静默丢弃。
+            Map<String, Object> locator = new LinkedHashMap<String, Object>(original);
+            for (String column : parsed.updateColumns) {
+                removeIgnoreCase(locator, column);
+            }
+            if (!locator.isEmpty()) {
+                Map<String, Object> found = SqlSupport.queryByRow(connection, tableRef, locator);
+                if (found != null) {
+                    return found;
+                }
+            }
+            if (newId != null) {
+                Map<String, Object> synthesized = new LinkedHashMap<String, Object>(original);
+                putIgnoreCase(synthesized, primaryKey, newId);
+                return synthesized;
+            }
+            return null;
+        }
         Object id = valueIgnoreCase(original, primaryKey);
         if (id != null) {
-            return SqlSupport.queryById(connection, parsed.table, primaryKey, id);
+            return SqlSupport.queryById(connection, tableRef, primaryKey, id);
         }
         Map<String, Object> locator = new LinkedHashMap<String, Object>(original);
         for (String column : parsed.updateColumns) {
             removeIgnoreCase(locator, column);
         }
-        return SqlSupport.queryByRow(connection, parsed.table, locator);
+        return SqlSupport.queryByRow(connection, tableRef, locator);
+    }
+
+    private Object updatedValue(SqlSupport.ParsedSql parsed, BoundSql boundSql,
+                                Object parameter, String column) {
+        String key = column.toLowerCase(Locale.ROOT);
+        Integer offset = parsed.updateColumnParamOffsets.get(key);
+        if (offset != null) {
+            if (boundSql != null) {
+                List<org.apache.ibatis.mapping.ParameterMapping> mappings = boundSql.getParameterMappings();
+                if (offset.intValue() >= 0 && offset.intValue() < mappings.size()) {
+                    return SqlSupport.resolve(parameter, mappings.get(offset.intValue()).getProperty(), boundSql);
+                }
+            }
+        }
+        return parsed.updateColumnLiterals.get(key);
+    }
+
+    private void putIgnoreCase(Map<String, Object> map, String column, Object value) {
+        removeIgnoreCase(map, column);
+        map.put(column, value);
+    }
+
+    private boolean containsIgnoreCase(List<String> columns, String column) {
+        if (column == null) {
+            return false;
+        }
+        for (String candidate : columns) {
+            if (candidate != null && candidate.equalsIgnoreCase(column)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private Object valueIgnoreCase(Map<String, Object> row, String column) {

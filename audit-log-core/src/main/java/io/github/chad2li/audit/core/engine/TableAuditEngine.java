@@ -97,6 +97,7 @@ public class TableAuditEngine {
         int total = Math.max(totalRowCount, changes.size());
         List<DbRuleCandidate> candidates = plan.getCandidates();
         int[] recorded = new int[candidates.size()];
+        boolean[] hitCap = new boolean[candidates.size()];
         List<AuditEvent> events = new ArrayList<AuditEvent>();
 
         for (DbRowChange row : changes) {
@@ -105,6 +106,7 @@ public class TableAuditEngine {
             for (int i = 0; i < candidates.size(); i++) {
                 DbRuleCandidate candidate = candidates.get(i);
                 if (recorded[i] >= candidate.maxRows()) {
+                    hitCap[i] = true;
                     continue;
                 }
                 considered = true;
@@ -126,7 +128,8 @@ public class TableAuditEngine {
 
         for (int i = 0; i < candidates.size(); i++) {
             DbRuleCandidate candidate = candidates.get(i);
-            if (recorded[i] >= candidate.maxRows() && total > candidate.maxRows()) {
+            // 只有确实有行因配额被跳过时才判定截断；条件过滤或未变化行不触发超限事件。
+            if (hitCap[i] && total > candidate.maxRows()) {
                 AuditEvent event = buildOverflowEvent(plan, candidate, total, startMillis);
                 if (event != null) {
                     events.add(event);

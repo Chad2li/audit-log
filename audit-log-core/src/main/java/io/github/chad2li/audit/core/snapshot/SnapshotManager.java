@@ -135,6 +135,7 @@ public class SnapshotManager {
             field(sb, item.getRemark());
             field(sb, item.getPriority());
             field(sb, item.isEnabled());
+            field(sb, item.getRevision());
             sb.append('\n');
         }
         appendRules(sb, "", defaultRules);
@@ -166,6 +167,7 @@ public class SnapshotManager {
             field(sb, rule.getConditionJson());
             field(sb, rule.getCollectJson());
             field(sb, rule.isEnabled());
+            field(sb, rule.getRevision());
             sb.append('\n');
         }
     }
