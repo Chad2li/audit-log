@@ -59,9 +59,8 @@ public class RuleMatcher {
         List<SelectedRule> computed = evaluate(snapshot, tenantId, method);
         List<SelectedRule> immutable = Collections.unmodifiableList(computed);
         synchronized (candidateCache) {
-            syncSnapshot(snapshot);
             if (cachedSnapshot != snapshot) {
-                // 计算期间快照已切换：结果属于旧快照，不写入新快照的缓存。
+                // 计算期间快照已切换：结果属于旧快照，不写入新快照的缓存，也不回滚 cachedSnapshot。
                 return immutable;
             }
             candidateCache.put(key, immutable);

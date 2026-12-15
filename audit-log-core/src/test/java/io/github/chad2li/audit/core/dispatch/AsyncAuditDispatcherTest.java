@@ -240,6 +240,64 @@ class AsyncAuditDispatcherTest {
     }
 
     @Test
+    void concurrentBlockingOffersDoNotSerializeUnderLock() throws Exception {
+        final CountDownLatch storeStarted = new CountDownLatch(1);
+        final CountDownLatch releaseStore = new CountDownLatch(1);
+        AuditStore slowStore = new AuditStore() {
+            @Override public void write(List<AuditEvent> events) {
+                storeStarted.countDown();
+                try {
+                    releaseStore.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+        final List<AuditEvent> deadLettered = Collections.synchronizedList(new ArrayList<AuditEvent>());
+        AuditFailureHandler handler = new AuditFailureHandler() {
+            @Override public void handle(AuditEvent event, Throwable error) { deadLettered.add(event); }
+        };
+        AsyncAuditDispatcher dispatcher = new AsyncAuditDispatcher(1, 1, slowStore, handler,
+                OverflowPolicy.BLOCK, 150L, null);
+
+        dispatcher.dispatch(new AuditEvent());
+        assertTrue(storeStarted.await(2, TimeUnit.SECONDS));
+        dispatcher.dispatch(new AuditEvent());
+
+        int threads = 8;
+        final CountDownLatch ready = new CountDownLatch(threads);
+        final CountDownLatch start = new CountDownLatch(1);
+        final CountDownLatch done = new CountDownLatch(threads);
+        for (int i = 0; i < threads; i++) {
+            Thread thread = new Thread(new Runnable() {
+                @Override public void run() {
+                    ready.countDown();
+                    try {
+                        start.await(2, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    dispatcher.dispatch(new AuditEvent());
+                    done.countDown();
+                }
+            });
+            thread.setDaemon(true);
+            thread.start();
+        }
+        assertTrue(ready.await(2, TimeUnit.SECONDS));
+        long begin = System.currentTimeMillis();
+        start.countDown();
+        assertTrue(done.await(2, TimeUnit.SECONDS));
+        long elapsed = System.currentTimeMillis() - begin;
+
+        assertTrue(elapsed < 700L,
+                "concurrent BLOCK offers must time out concurrently, elapsed=" + elapsed + "ms");
+        assertEquals(threads, deadLettered.size());
+        releaseStore.countDown();
+        dispatcher.shutdown(3000);
+    }
+
+    @Test
     void dispatchAfterShutdownWritesDirectly() {
         final List<AuditEvent> stored = Collections.synchronizedList(new ArrayList<AuditEvent>());
         AuditStore store = new AuditStore() {

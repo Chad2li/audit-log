@@ -7,9 +7,11 @@ import io.github.chad2li.audit.core.spel.SpelSandbox;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -137,15 +139,54 @@ public class CollectEngine {
             String argText = expression.substring(open + 1, expression.length() - 1).trim();
             Object[] args = new Object[0];
             if (!argText.isEmpty()) {
-                String[] parts = argText.split(",");
-                args = new Object[parts.length];
-                for (int i = 0; i < parts.length; i++) {
-                    args[i] = sandbox.evaluate(parts[i].trim(), variables);
+                List<String> parts = splitArguments(argText);
+                args = new Object[parts.size()];
+                for (int i = 0; i < parts.size(); i++) {
+                    args[i] = sandbox.evaluate(parts.get(i), variables);
                 }
             }
             return collector.collect(context, args);
         }
         return sandbox.evaluate(expression, variables);
+    }
+
+    /** 按顶层逗号切分 collector 参数，忽略括号/方括号/花括号嵌套与字符串字面量中的逗号。 */
+    private List<String> splitArguments(String text) {
+        List<String> parts = new ArrayList<String>();
+        StringBuilder current = new StringBuilder();
+        int depth = 0;
+        char quote = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (quote != 0) {
+                current.append(c);
+                if (c == quote) {
+                    if (i + 1 < text.length() && text.charAt(i + 1) == quote) {
+                        current.append(text.charAt(++i));
+                    } else {
+                        quote = 0;
+                    }
+                }
+                continue;
+            }
+            if (c == '\'' || c == '"') {
+                quote = c;
+                current.append(c);
+            } else if (c == '(' || c == '[' || c == '{') {
+                depth++;
+                current.append(c);
+            } else if (c == ')' || c == ']' || c == '}') {
+                depth--;
+                current.append(c);
+            } else if (c == ',' && depth == 0) {
+                parts.add(current.toString().trim());
+                current.setLength(0);
+            } else {
+                current.append(c);
+            }
+        }
+        parts.add(current.toString().trim());
+        return parts;
     }
 
     private Map<String, Object> variables(CollectContext context, Map<String, Object> result) {

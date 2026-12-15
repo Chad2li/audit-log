@@ -4,6 +4,7 @@ import io.github.chad2li.audit.core.spel.SpelSandbox;
 import org.junit.jupiter.api.Test;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -77,5 +78,36 @@ class CollectEngineTest {
         CollectContext context = new CollectContext();
         Map<String, Object> result = engine.collect("not-json", context);
         assertNotNull(result.get("_meta"));
+    }
+
+    @Test
+    void collectorArgumentsRespectNestedCallsAndStringCommas() {
+        final List<Object> captured = new java.util.ArrayList<Object>();
+        io.github.chad2li.audit.core.spi.AuditCollector collector =
+                new io.github.chad2li.audit.core.spi.AuditCollector() {
+                    @Override public String key() { return "join"; }
+                    @Override public Object collect(CollectContext c) { return null; }
+                    @Override public Object collect(CollectContext c, Object[] args) {
+                        captured.add(args.length);
+                        for (Object arg : args) {
+                            captured.add(arg);
+                        }
+                        return "ok";
+                    }
+                };
+        CollectEngine withCollector = new CollectEngine(new SpelSandbox(), Collections.singletonList(collector));
+        CollectContext context = new CollectContext();
+        context.setArgs(new Object[]{new User("张三")});
+        context.setResult(3);
+
+        Map<String, Object> result = withCollector.collect(
+                "{\"v\":\"#collector.join(#args[0].name, 'a,b', {'x','y'})\"}", context);
+
+        assertEquals("ok", result.get("v"));
+        assertNull(result.get("_meta"));
+        assertEquals(3, captured.get(0));
+        assertEquals("张三", captured.get(1));
+        assertEquals("a,b", captured.get(2));
+        assertEquals(2, ((java.util.List<?>) captured.get(3)).size());
     }
 }

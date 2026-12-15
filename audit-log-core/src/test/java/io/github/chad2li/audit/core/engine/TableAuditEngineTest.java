@@ -267,4 +267,33 @@ class TableAuditEngineTest {
         assertEquals(0, events.size());
         assertTrue(metrics.contains("audit.db.row.filtered"));
     }
+
+    @Test
+    void conditionFilteredRowsAtMaxRowsBoundaryDoNotEmitOverflow() {
+        AuditItem item = item(1, "USER", 1, null, null);
+        AuditRule rule = dbRule(1, "R1", 1, 1,
+                "{\"table\":\"t_user\",\"condition\":\"#changed['status'] == 'YES'\"}",
+                "{\"maxRows\":2}");
+        Map<Long, AuditItem> items = new HashMap<Long, AuditItem>();
+        items.put(1L, item);
+        List<AuditEvent> events = new ArrayList<AuditEvent>();
+        List<String> metrics = new ArrayList<String>();
+        TableAuditEngine engine = engine(Collections.singletonList(rule), items, events, metrics);
+        DbPlan plan = engine.plan("t_user", "UPDATE");
+
+        List<DbRowChange> rows = new ArrayList<DbRowChange>();
+        rows.add(new DbRowChange("t_user", "UPDATE",
+                row("id", 1), row("id", 1, "status", "NO"), row("status", "NO")));
+        rows.add(new DbRowChange("t_user", "UPDATE",
+                row("id", 2), row("id", 2, "status", "YES"), row("status", "YES")));
+        rows.add(new DbRowChange("t_user", "UPDATE",
+                row("id", 3), row("id", 3, "status", "YES"), row("status", "YES")));
+        engine.publish(plan, rows, 3, System.currentTimeMillis());
+
+        assertEquals(2, events.size());
+        for (AuditEvent event : events) {
+            assertFalse(event.getContentJson().containsKey("truncated"));
+        }
+        assertFalse(metrics.contains("audit.db.truncated"));
+    }
 }

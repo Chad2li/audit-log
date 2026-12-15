@@ -75,6 +75,39 @@ class SnapshotManagerTest {
     }
 
     @Test
+    void ruleOrItemRevisionChangeRebuildsSnapshot() {
+        AuditSnapshot initial = snapshot("A", 1L);
+        MutableSource source = new MutableSource(initial);
+        SnapshotManager manager = manager(source);
+        CompiledSnapshot before = manager.current();
+
+        AuditSnapshot revised = snapshot("A", 1L);
+        revised.defaultRules().get(0).setRevision(7L);
+        source.snapshot = revised;
+        manager.refresh();
+
+        assertNotEquals(before.contentHash(), manager.current().contentHash());
+        assertNotEquals(before.revision(), manager.current().revision());
+        assertEquals(7L, manager.current().defaultRules().get(0).getRevision());
+    }
+
+    @Test
+    void itemRevisionChangeRebuildsSnapshot() {
+        AuditSnapshot initial = snapshot("A", 1L);
+        MutableSource source = new MutableSource(initial);
+        SnapshotManager manager = manager(source);
+        CompiledSnapshot before = manager.current();
+
+        AuditSnapshot revised = snapshot("A", 1L);
+        revised.items().get(10L).setRevision(9L);
+        source.snapshot = revised;
+        manager.refresh();
+
+        assertNotEquals(before.contentHash(), manager.current().contentHash());
+        assertEquals(9L, manager.current().items().get(10L).getRevision());
+    }
+
+    @Test
     void tenantViewsAreBounded() {
         Map<String, List<AuditRule>> tenantRules = new LinkedHashMap<String, List<AuditRule>>();
         for (String tenant : new String[]{"t1", "t2", "t3"}) {

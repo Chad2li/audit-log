@@ -109,4 +109,43 @@ class SqlSupportTest {
         assertEquals(1, values.size(), "only the WHERE placeholder should be bound");
         assertEquals(42L, values.get(0));
     }
+
+    @Test
+    void resolvesNestedPropertyOnParamMap() {
+        org.apache.ibatis.binding.MapperMethod.ParamMap<Object> parameter =
+                new org.apache.ibatis.binding.MapperMethod.ParamMap<Object>();
+        Map<String, Object> req = new LinkedHashMap<String, Object>();
+        req.put("id", 42L);
+        req.put("name", "alice");
+        parameter.put("req", req);
+        parameter.put("param1", req);
+
+        assertEquals(42L, SqlSupport.resolve(parameter, "req.id", null));
+        assertEquals("alice", SqlSupport.resolve(parameter, "req.name", null));
+        assertNull(SqlSupport.resolve(parameter, "id", null));
+    }
+
+    @Test
+    void parsePreservesSchemaAndAliasForRebuiltQueries() {
+        SqlSupport.ParsedSql parsed = SqlSupport.parse(
+                "UPDATE otherdb.t_user u SET u.name = ? WHERE u.id = ?");
+
+        assertEquals("otherdb.t_user", parsed.table);
+        assertEquals("otherdb.t_user AS u", parsed.tableRef);
+        assertEquals(1, parsed.whereParamOffset);
+        assertEquals(1, parsed.whereParamCount);
+        assertEquals(Arrays.asList("name"), parsed.updateColumns);
+        assertEquals(Integer.valueOf(0), parsed.updateColumnParamOffsets.get("name"));
+    }
+
+    @Test
+    void parseRecordsPrimaryKeySetPlaceholderOffset() {
+        SqlSupport.ParsedSql parsed = SqlSupport.parse(
+                "UPDATE t_user SET age = ?, id = ? WHERE id = ?");
+
+        assertEquals(Arrays.asList("age", "id"), parsed.updateColumns);
+        assertEquals(Integer.valueOf(1), parsed.updateColumnParamOffsets.get("id"));
+        assertEquals(2, parsed.whereParamOffset);
+        assertEquals(1, parsed.whereParamCount);
+    }
 }

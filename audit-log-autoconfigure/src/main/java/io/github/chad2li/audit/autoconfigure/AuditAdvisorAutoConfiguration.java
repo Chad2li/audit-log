@@ -13,14 +13,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Condition;
 import org.springframework.context.annotation.ConditionContext;
 import org.springframework.context.annotation.Conditional;
-import org.springframework.context.annotation.EnableAspectJAutoProxy;
 import org.springframework.core.type.AnnotatedTypeMetadata;
 
 /**
  * 仅当配置了 audit.base-packages 时装配 AOP Advisor。
  */
 @AutoConfiguration
-@EnableAspectJAutoProxy(proxyTargetClass = true)
 @ConditionalOnProperty(prefix = "audit", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class AuditAdvisorAutoConfiguration {
 

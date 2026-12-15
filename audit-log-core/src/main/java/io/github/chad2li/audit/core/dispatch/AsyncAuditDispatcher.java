@@ -89,34 +89,48 @@ public class AsyncAuditDispatcher implements AuditDispatcher {
         boolean rejected = false;
         boolean interrupted = false;
         boolean enqueued = false;
-        // 与 shutdown 共用同一把锁：running=false 之后不会再有人把事件放进已无人消费的队列。
+        boolean blockOffer = false;
+        // 锁内只做状态检查和非阻塞入队；BLOCK 的定时 offer 放到锁外，避免生产者串行等待。
         synchronized (this) {
             if (!running) {
                 direct = true;
             } else {
-                try {
-                    switch (overflowPolicy) {
-                        case DROP_OLDEST:
-                            if (queue.offer(event)) {
-                                enqueued = true;
-                            } else {
-                                queue.poll();
-                                enqueued = queue.offer(event);
-                            }
-                            break;
-                        case SYNC_FALLBACK:
+                switch (overflowPolicy) {
+                    case DROP_OLDEST:
+                        if (queue.offer(event)) {
+                            enqueued = true;
+                        } else {
+                            queue.poll();
                             enqueued = queue.offer(event);
-                            break;
-                        case BLOCK:
-                        default:
-                            enqueued = queue.offer(event, offerTimeoutMillis, TimeUnit.MILLISECONDS);
-                            rejected = !enqueued;
-                            break;
-                    }
-                } catch (InterruptedException e) {
-                    interrupted = true;
-                    direct = true;
+                        }
+                        break;
+                    case SYNC_FALLBACK:
+                        enqueued = queue.offer(event);
+                        break;
+                    case BLOCK:
+                    default:
+                        blockOffer = true;
+                        break;
                 }
+            }
+        }
+        if (blockOffer) {
+            try {
+                enqueued = queue.offer(event, offerTimeoutMillis, TimeUnit.MILLISECONDS);
+                if (!enqueued) {
+                    rejected = true;
+                } else {
+                    synchronized (this) {
+                        if (!running && queue.remove(event)) {
+                            // shutdown 已发生且队列无人消费：撤下事件改为同步写入。
+                            enqueued = false;
+                            direct = true;
+                        }
+                    }
+                }
+            } catch (InterruptedException e) {
+                interrupted = true;
+                direct = true;
             }
         }
         if (interrupted) {
@@ -282,11 +296,11 @@ public class AsyncAuditDispatcher implements AuditDispatcher {
     public void shutdown(long timeoutMillis) {
         synchronized (this) {
             running = false;
-            try {
-                queue.offer(POISON, timeoutMillis, TimeUnit.MILLISECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
+        }
+        try {
+            queue.offer(POISON, timeoutMillis, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
         try {
             consumerDone.await(Math.max(0L, timeoutMillis), TimeUnit.MILLISECONDS);

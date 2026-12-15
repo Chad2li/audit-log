@@ -59,3 +59,21 @@
 - `test-script/docker-es.sh` 默认镜像与测试桩版本号同步为 7.17.29 / 8.19.26；`bash test-script/test-es.sh` 对两个真实集群均通过。
 - 版本号 2.0.1 → 2.0.2。
 - 已发布：commit `1f01f66` 推送 gitee/github；Maven Central deployment `88228090-4085-4236-b12a-fe08545a7c09` 已校验并自动发布；20 分钟后阿里云验证：11 个发布模块 pom/jar/sources/javadoc/pom.asc/jar.asc 全部 200，隔离仓库 `dependency:get` 全部 rc=0，JAR SHA1 与本地构建一致且 GPG 验签通过（首次部分 `jar.asc` 404 为 CDN 负缓存，过期后恢复）。
+
+## 2.0.3（2026-12-15）
+
+- 修复 `docs/20261215-code-review.md` 确认的 7 条 important 与 3 条 nit 正确性问题：
+  - `SqlSupport`：支持 `@Param` 嵌套属性解析、保留表 schema/别名（`tableRef`）、解析 UPDATE 主键 SET 占位符偏移与字面量；
+  - `MybatisDbChangeInterceptor`：基于 `proceed()` 返回值/受影响行数修正 INSERT 映射、INSERT IGNORE 仅记录实际插入行、UPDATE/DELETE 真实总行数（含改变 WHERE 列与主键更新回查）；
+  - `TableAuditEngine`：以 `hitCap` 精确判断配额阻断，避免仅被 condition 过滤的行误发超限事件；
+  - `SnapshotManager`：canonical hash 纳入 rule/item revision，revision 变更触发快照重建；
+  - `AsyncAuditDispatcher`：BLOCK 定时入队与 shutdown POISON 入队移出共享锁，避免并发阻塞串行；
+  - `RuleMatcher`/`DbRuleMatcher`：旧快照求值结果不再清理新快照的候选缓存；
+  - `CollectEngine`：collector 参数按顶层逗号切分，支持嵌套调用与字符串内逗号；
+  - `AuditAdvisorAutoConfiguration`：移除强制 `proxyTargetClass=true` 的 `@EnableAspectJAutoProxy`。
+- 测试与真实环境验证：
+  - 新增 `RealMysqlEdgeVerificationTest`、`EdgeMapper`、`EdgeUserForm` 与 `test-script/test-real-mysql-edge.sh`，真实 MySQL 8.0.40 逐条核对 10 条边缘场景记录通过；
+  - 增强 ES7/ES8 真实集成测试：逐字段比对、`targetKeyJson` flattened 查询、事件覆盖与清理行为；`test-es.sh` 双集群通过；
+  - `mvn -o clean test` 全模块通过；`test-jsqlparser5.sh` 通过；`AUDIT_MYSQL_PASSWORD=123456 bash test-script/run-all.sh` 24 个脚本全部 PASS。
+- 设计文档复核：补充“十三、2.0.3 实现复核补充”（schema/alias 表名匹配、hitCap 超限语义）。
+- 版本号 2.0.2 → 2.0.3。

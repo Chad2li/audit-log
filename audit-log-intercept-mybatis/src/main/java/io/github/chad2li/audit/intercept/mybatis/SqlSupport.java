@@ -18,6 +18,7 @@ import java.sql.ResultSetMetaData;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -27,7 +28,10 @@ final class SqlSupport {
     private SqlSupport() { }
 
     static final class ParsedSql {
+        /** 规则匹配使用的表名；带 schema 时为 schema.table。 */
         String table;
+        /** 预查询/回查 FROM 使用的表引用，保留 schema 与别名。 */
+        String tableRef;
         String unsafeReason;
         String where;
         int whereParamOffset;
@@ -35,6 +39,10 @@ final class SqlSupport {
         boolean insertValues;
         List<String> insertColumns = new ArrayList<String>();
         List<String> updateColumns = new ArrayList<String>();
+        /** UPDATE SET 某列仅含一个占位符时，记录该占位符在参数映射中的下标（列名小写）。 */
+        Map<String, Integer> updateColumnParamOffsets = new LinkedHashMap<String, Integer>();
+        /** UPDATE SET 某列为简单字面量时的值（列名小写）。 */
+        Map<String, Object> updateColumnLiterals = new LinkedHashMap<String, Object>();
     }
 
     interface StatementParser {
@@ -58,7 +66,7 @@ final class SqlSupport {
             } else if (statement != null && "Replace".equals(statement.getClass().getSimpleName())) {
                 Object table = invoke(statement, "getTable");
                 if (table != null) {
-                    parsed.table = tableName(table);
+                    setTable(parsed, table);
                 }
                 parsed.unsafeReason = "replace";
             }
@@ -70,13 +78,14 @@ final class SqlSupport {
             // 解析失败（含 jsqlparser 版本不匹配导致的 NoSuchMethodError）时按未识别表处理，
             // 由拦截器放行原语句，而不是让业务写入失败
             parsed.table = null;
+            parsed.tableRef = null;
             parsed.unsafeReason = "parse";
         }
         return parsed;
     }
 
     private static void parseUpdate(Update update, ParsedSql parsed) {
-        parsed.table = update.getTable() == null ? null : update.getTable().getName();
+        setTable(parsed, update.getTable());
         if (isNotEmpty(update.getJoins()) || isNotEmpty(invokeNoThrow(update, "getStartJoins"))) {
             markUnsafe(parsed, "join");
         }
@@ -95,24 +104,38 @@ final class SqlSupport {
         if (sets instanceof Iterable) {
             for (Object set : (Iterable<?>) sets) {
                 Object cols = invokeNoThrow(set, "getColumns");
+                List<String> setColumns = new ArrayList<String>();
                 if (cols instanceof Iterable) {
                     for (Object col : (Iterable<?>) cols) {
                         if (col instanceof Column) {
-                            parsed.updateColumns.add(((Column) col).getColumnName());
+                            String name = ((Column) col).getColumnName();
+                            parsed.updateColumns.add(name);
+                            setColumns.add(name);
                             columnAdded = true;
                         }
                     }
                 }
-                String expressions = expressionText(invokeNoThrow(set, "getExpressions", "getValues"));
+                Object rawExpressions = invokeNoThrow(set, "getExpressions", "getValues");
+                String expressions = expressionText(rawExpressions);
                 if (SUBQUERY.matcher(expressions).find()) {
                     markUnsafe(parsed, "subquery");
                 }
-                offset += countPlaceholders(expressions);
+                offset = recordSetExpressions(parsed, setColumns, rawExpressions, offset);
             }
         }
         if (!columnAdded && update.getColumns() != null) {
+            List<String> setColumns = new ArrayList<String>();
             for (Column column : update.getColumns()) {
                 parsed.updateColumns.add(column.getColumnName());
+                setColumns.add(column.getColumnName());
+            }
+            if (sets == null) {
+                Object rawExpressions = invokeNoThrow(update, "getExpressions");
+                String text = expressionText(rawExpressions);
+                if (SUBQUERY.matcher(text).find()) {
+                    markUnsafe(parsed, "subquery");
+                }
+                offset = recordSetExpressions(parsed, setColumns, rawExpressions, offset);
             }
         }
         if (parsed.updateColumns.isEmpty()) {
@@ -129,7 +152,7 @@ final class SqlSupport {
     }
 
     private static void parseDelete(Delete delete, ParsedSql parsed) {
-        parsed.table = delete.getTable() == null ? null : delete.getTable().getName();
+        setTable(parsed, delete.getTable());
         if (isNotEmpty(delete.getJoins())
                 || delete.getLimit() != null
                 || isNotEmpty(invokeNoThrow(delete, "getTables"))
@@ -142,7 +165,7 @@ final class SqlSupport {
     }
 
     private static void parseInsert(Insert insert, ParsedSql parsed) {
-        parsed.table = insert.getTable() == null ? null : insert.getTable().getName();
+        setTable(parsed, insert.getTable());
         // 4.6 返回 List<Column>，5.x 返回 ExpressionList<Column>，返回类型变了会导致
         // 编译期绑定在换版本运行时抛 NoSuchMethodError，所以按名称反射调用
         Object columns = invokeNoThrow(insert, "getColumns");
@@ -207,9 +230,105 @@ final class SqlSupport {
         return String.valueOf(value);
     }
 
-    private static String tableName(Object table) {
-        Object name = invokeNoThrow(table, "getName");
-        return name == null ? null : String.valueOf(name);
+    private static void setTable(ParsedSql parsed, Object table) {
+        if (table == null) {
+            parsed.table = null;
+            parsed.tableRef = null;
+            return;
+        }
+        String name = stringValue(invokeNoThrow(table, "getName"));
+        String schema = stringValue(invokeNoThrow(table, "getSchemaName"));
+        String fullyQualified = stringValue(invokeNoThrow(table, "getFullyQualifiedName"));
+        String base;
+        if (fullyQualified != null && !fullyQualified.isEmpty()) {
+            base = fullyQualified;
+        } else if (schema != null && !schema.isEmpty() && name != null) {
+            base = schema + "." + name;
+        } else {
+            base = name;
+        }
+        if (base == null) {
+            parsed.table = null;
+            parsed.tableRef = null;
+            return;
+        }
+        parsed.table = base;
+        Object aliasObj = invokeNoThrow(table, "getAlias");
+        String alias = aliasObj == null ? null : stringValue(invokeNoThrow(aliasObj, "getName"));
+        if ((alias == null || alias.trim().isEmpty()) && aliasObj != null) {
+            alias = stringValue(aliasObj);
+        }
+        parsed.tableRef = base
+                + (alias == null || alias.trim().isEmpty() ? "" : " AS " + alias.trim());
+    }
+
+    private static String stringValue(Object value) {
+        return value == null ? null : String.valueOf(value);
+    }
+
+    /**
+     * 逐个 SET 表达式统计占位符并累计 offset；列与表达式一一对应时记录单占位符列的位置，
+     * 供 UPDATE 修改主键后按新主键回查。
+     */
+    private static int recordSetExpressions(ParsedSql parsed, List<String> columns,
+                                            Object rawExpressions, int offset) {
+        List<String> expressionTexts = new ArrayList<String>();
+        if (rawExpressions instanceof Iterable) {
+            for (Object expression : (Iterable<?>) rawExpressions) {
+                expressionTexts.add(String.valueOf(expression));
+            }
+        } else if (rawExpressions != null) {
+            expressionTexts.add(String.valueOf(rawExpressions));
+        }
+        if (expressionTexts.isEmpty()) {
+            return offset;
+        }
+        boolean aligned = columns.size() == expressionTexts.size();
+        int cursor = offset;
+        for (int i = 0; i < expressionTexts.size(); i++) {
+            String text = expressionTexts.get(i);
+            int placeholders = countPlaceholders(text);
+            String column = null;
+            if (aligned) {
+                column = columns.get(i);
+            } else if (columns.size() == 1 && expressionTexts.size() == 1) {
+                column = columns.get(0);
+            }
+            if (column != null) {
+                String key = column.toLowerCase(Locale.ROOT);
+                if (placeholders == 1) {
+                    parsed.updateColumnParamOffsets.put(key, cursor);
+                } else if (placeholders == 0) {
+                    Object literal = parseLiteral(text);
+                    if (literal != null) {
+                        parsed.updateColumnLiterals.put(key, literal);
+                    }
+                }
+            }
+            cursor += placeholders;
+        }
+        return cursor;
+    }
+
+    private static Object parseLiteral(String text) {
+        if (text == null) {
+            return null;
+        }
+        String value = text.trim();
+        if (value.isEmpty()) {
+            return null;
+        }
+        if (value.matches("-?\\d+")) {
+            try {
+                return Long.valueOf(value);
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        if (value.length() >= 2 && value.charAt(0) == '\'' && value.charAt(value.length() - 1) == '\'') {
+            return value.substring(1, value.length() - 1).replace("''", "'");
+        }
+        return null;
     }
 
     /**
@@ -289,7 +408,7 @@ final class SqlSupport {
     static List<Map<String, Object>> query(Connection connection, ParsedSql parsed,
                                            BoundSql boundSql, Object parameter, int limit) {
         String where = parsed.where;
-        String sql = "SELECT * FROM " + parsed.table
+        String sql = "SELECT * FROM " + targetTable(parsed)
                 + (where == null || where.trim().isEmpty() ? "" : " WHERE " + where);
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
         int fetch = Math.max(1, limit);
@@ -318,7 +437,7 @@ final class SqlSupport {
 
     static int count(Connection connection, ParsedSql parsed, BoundSql boundSql, Object parameter) {
         String where = parsed.where;
-        String sql = "SELECT COUNT(*) FROM " + parsed.table
+        String sql = "SELECT COUNT(*) FROM " + targetTable(parsed)
                 + (where == null || where.trim().isEmpty() ? "" : " WHERE " + where);
         try {
             PreparedStatement ps = connection.prepareStatement(sql);
@@ -336,6 +455,10 @@ final class SqlSupport {
         } catch (Exception e) {
             throw new IllegalStateException("count original rows failed: " + sql, e);
         }
+    }
+
+    private static String targetTable(ParsedSql parsed) {
+        return parsed.tableRef != null && !parsed.tableRef.isEmpty() ? parsed.tableRef : parsed.table;
     }
 
     static Map<String, Object> queryById(Connection connection, String table, String primaryKey, Object id) {
@@ -465,7 +588,11 @@ final class SqlSupport {
         }
         if (parameter instanceof Map) {
             Map<?, ?> map = (Map<?, ?>) parameter;
-            return map.containsKey(property) ? map.get(property) : null;
+            if (map.containsKey(property)) {
+                return map.get(property);
+            }
+            // MyBatis @Param 的嵌套路径（如 req.id）不在 ParamMap 的直接键里，
+            // 需要与 MyBatis 一样通过 MetaObject 沿属性路径解析。
         }
         try {
             MetaObject meta = org.apache.ibatis.reflection.SystemMetaObject.forObject(parameter);

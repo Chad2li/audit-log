@@ -25,6 +25,7 @@ scripts=(
   test-integration.sh
   test-packaging.sh
   test-es.sh
+  test-real-mysql-edge.sh
   test-mysql.sh
 )
 

@@ -122,8 +122,40 @@ class MybatisDbChangeInterceptorTest {
         @Update("UPDATE t_special SET name = #{name} WHERE `user-id` = #{userId}")
         int updateSpecial(@Param("userId") Long userId, @Param("name") String name);
 
+        @Insert("INSERT INTO t_user(id, name, age) VALUES (#{req.id}, #{req.name}, #{req.age})")
+        int insertNested(@Param("req") UserForm req);
+
+        @Update("UPDATE t_user SET name = #{req.name}, age = #{req.age} WHERE id = #{req.id}")
+        int updateNested(@Param("req") UserForm req);
+
+        @Update("UPDATE t_user AS u SET name = #{name} WHERE u.id = #{id}")
+        int updateWithAlias(@Param("id") Long id, @Param("name") String name);
+
+        @Update("UPDATE t_user SET id = #{newId} WHERE id = #{oldId}")
+        int updateId(@Param("oldId") Long oldId, @Param("newId") Long newId);
+
+        @Update("UPDATE t_user SET name = #{name}, age = #{age} WHERE name = #{whereName}")
+        int updateByWhereName(@Param("whereName") String whereName, @Param("name") String name,
+                              @Param("age") Integer age);
+
+        @Delete("DELETE FROM t_user WHERE age >= #{minAge}")
+        int deleteByAge(@Param("minAge") Integer minAge);
+
         @Select("SELECT * FROM t_user WHERE id = #{id}")
         Map<String, Object> selectById(@Param("id") Long id);
+    }
+
+    public static class UserForm {
+        private Long id;
+        private String name;
+        private Integer age;
+
+        public Long getId() { return id; }
+        public void setId(Long id) { this.id = id; }
+        public String getName() { return name; }
+        public void setName(String name) { this.name = name; }
+        public Integer getAge() { return age; }
+        public void setAge(Integer age) { this.age = age; }
     }
 
     private static final class MutableSource implements AuditConfigSource {
@@ -499,6 +531,110 @@ class MybatisDbChangeInterceptorTest {
         for (AuditEvent event : events) {
             assertFalse(event.getContentJson().containsKey("truncated"));
         }
+    }
+
+    @Test
+    void nestedParamUpdateAndInsertResolveProperties() {
+        seed(1L, "alice", 20);
+        useRule("t_user", null, null, "{\"primaryKey\":\"id\",\"targetKeys\":[\"id\"]}");
+        events.clear();
+
+        UserForm update = new UserForm();
+        update.setId(1L);
+        update.setName("bob");
+        update.setAge(21);
+        assertEquals(1, mapper.updateNested(update));
+        session.commit();
+
+        assertEquals(1, events.size());
+        Map<?, ?> updateContent = events.get(0).getContentJson();
+        assertEquals(1L, ((Number) ((Map<?, ?>) updateContent.get("original")).get("id")).longValue());
+        assertEquals("bob", ((Map<?, ?>) updateContent.get("update")).get("name"));
+        assertEquals(1L, ((Number) events.get(0).getTargetKeyJson().get("id")).longValue());
+
+        events.clear();
+        UserForm insert = new UserForm();
+        insert.setId(9L);
+        insert.setName("carol");
+        insert.setAge(18);
+        assertEquals(1, mapper.insertNested(insert));
+        session.commit();
+
+        assertEquals(1, events.size());
+        Map<?, ?> insertUpdate = (Map<?, ?>) events.get(0).getContentJson().get("update");
+        assertEquals(9L, ((Number) insertUpdate.get("id")).longValue());
+        assertEquals("carol", insertUpdate.get("name"));
+        assertEquals(18, ((Number) insertUpdate.get("age")).intValue());
+        assertEquals(9L, ((Number) events.get(0).getTargetKeyJson().get("id")).longValue());
+    }
+
+    @Test
+    void tableAliasIsPreservedForOriginalAndUpdatedQueries() {
+        seed(1L, "alice", 20);
+        useRule("t_user", null, null, "{\"primaryKey\":\"id\",\"targetKeys\":[\"id\"]}");
+
+        assertEquals(1, mapper.updateWithAlias(1L, "bob"));
+        session.commit();
+
+        assertEquals(1, events.size());
+        Map<?, ?> original = (Map<?, ?>) events.get(0).getContentJson().get("original");
+        assertEquals("alice", original.get("name"));
+        Map<?, ?> update = (Map<?, ?>) events.get(0).getContentJson().get("update");
+        assertEquals("bob", update.get("name"));
+        assertEquals(1L, ((Number) events.get(0).getTargetKeyJson().get("id")).longValue());
+        assertFalse(metricNames.contains("audit.db.skipped"));
+    }
+
+    @Test
+    void primaryKeyUpdateProducesEventWithNewTargetKey() {
+        seed(1L, "alice", 20);
+        useRule("t_user", "[\"UPDATE\"]", null, "{\"primaryKey\":\"id\",\"targetKeys\":[\"id\"]}");
+
+        assertEquals(1, mapper.updateId(1L, 2L));
+        session.commit();
+
+        assertEquals(1, events.size());
+        AuditEvent event = events.get(0);
+        Map<?, ?> original = (Map<?, ?>) event.getContentJson().get("original");
+        assertEquals(1L, ((Number) original.get("id")).longValue());
+        Map<?, ?> update = (Map<?, ?>) event.getContentJson().get("update");
+        assertEquals(2L, ((Number) update.get("id")).longValue());
+        assertEquals(2L, ((Number) event.getTargetKeyJson().get("id")).longValue());
+        assertEquals("alice", mapper.selectById(2L).get("name"));
+    }
+
+    @Test
+    void updateOverflowRowCountUsesAffectedRowsWhenWhereColumnChanges() {
+        seed(1L, "alice", 20);
+        seed(2L, "alice", 30);
+        seed(3L, "alice", 40);
+        useRule("t_user", null, null, "{\"maxRows\":1}");
+
+        assertEquals(3, mapper.updateByWhereName("alice", "bob", 50));
+        session.commit();
+
+        assertEquals(2, events.size());
+        AuditEvent overflow = events.get(1);
+        assertEquals(Boolean.TRUE, overflow.getContentJson().get("truncated"));
+        assertEquals(3, overflow.getContentJson().get("rowCount"));
+        assertEquals(1, overflow.getContentJson().get("recordedRows"));
+    }
+
+    @Test
+    void deleteOverflowRowCountUsesAffectedRows() {
+        seed(1L, "alice", 20);
+        seed(2L, "bob", 30);
+        seed(3L, "carol", 40);
+        useRule("t_user", "[\"DELETE\"]", null, "{\"maxRows\":1}");
+
+        assertEquals(3, mapper.deleteByAge(20));
+        session.commit();
+
+        assertEquals(2, events.size());
+        AuditEvent overflow = events.get(1);
+        assertEquals(Boolean.TRUE, overflow.getContentJson().get("truncated"));
+        assertEquals(3, overflow.getContentJson().get("rowCount"));
+        assertEquals(1, overflow.getContentJson().get("recordedRows"));
     }
 
     @Test

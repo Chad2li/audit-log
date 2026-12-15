@@ -1,6 +1,6 @@
 # audit-log
 
-面向合规与安全审计场景的 Java 审计日志 SDK（2.0.2）。核心只负责规则匹配、采集、渲染与投递；配置源、数据库采集、存储均以插件形式接入。Spring AOP 负责方法级拦截（METHOD），MyBatis 插件负责表级变更 diff（DB）。
+面向合规与安全审计场景的 Java 审计日志 SDK（2.0.3）。核心只负责规则匹配、采集、渲染与投递；配置源、数据库采集、存储均以插件形式接入。Spring AOP 负责方法级拦截（METHOD），MyBatis 插件负责表级变更 diff（DB）。
 
 2.0 是非兼容版本：只保留 **METHOD**（业务方法）与 **DB**（表级 INSERT/UPDATE/DELETE）两种规则，单条规则不跨类型，两类规则可以同时存在。不再支持 `collect.dbLog`、`maskColumns`、`conditionBefore/After` 和单值 `targetKey`。升级前请阅读 [MIGRATION.md](MIGRATION.md)。
 
@@ -27,19 +27,19 @@
 <dependency>
   <groupId>io.github.chad2li</groupId>
   <artifactId>audit-log-spring-boot-starter</artifactId>
-  <version>2.0.2</version>
+  <version>2.0.3</version>
 </dependency>
 <!-- 存储实现必须显式引入且只引入一个：storage-db 或 storage-es7/es8 -->
 <dependency>
   <groupId>io.github.chad2li</groupId>
   <artifactId>audit-log-storage-db</artifactId>
-  <version>2.0.2</version>
+  <version>2.0.3</version>
 </dependency>
 <!-- 需要表级 DB 审计时 -->
 <dependency>
   <groupId>io.github.chad2li</groupId>
   <artifactId>audit-log-intercept-mybatis</artifactId>
-  <version>2.0.2</version>
+  <version>2.0.3</version>
 </dependency>
 ```
 
