@@ -51,7 +51,7 @@ final class StubEsServer implements AutoCloseable {
         }
         if ("GET".equals(method) && "/".equals(path)) {
             send(exchange, 200, "{\"name\":\"stub\",\"cluster_name\":\"stub\",\"cluster_uuid\":\"stub\","
-                    + "\"version\":{\"number\":\"7.15.1\",\"build_flavor\":\"default\",\"build_type\":\"tar\","
+                    + "\"version\":{\"number\":\"7.17.29\",\"build_flavor\":\"default\",\"build_type\":\"tar\","
                     + "\"build_hash\":\"abc\",\"build_date\":\"2021-01-01T00:00:00.000Z\",\"build_snapshot\":false,"
                     + "\"lucene_version\":\"8.9.0\",\"minimum_wire_compatibility_version\":\"6.8.0\","
                     + "\"minimum_index_compatibility_version\":\"6.0.0-beta1\"},"

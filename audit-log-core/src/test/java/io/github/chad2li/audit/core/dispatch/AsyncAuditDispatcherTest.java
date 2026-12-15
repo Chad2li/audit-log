@@ -129,6 +129,75 @@ class AsyncAuditDispatcherTest {
     }
 
     @Test
+    void storeErrorDoesNotStopConsumer() throws Exception {
+        final CountDownLatch firstFailed = new CountDownLatch(1);
+        final CountDownLatch secondStored = new CountDownLatch(1);
+        AuditStore store = new AuditStore() {
+            @Override public void write(List<AuditEvent> events) {
+                for (AuditEvent event : events) {
+                    if ("first".equals(event.getEventId())) {
+                        throw new AssertionError("linkage failure");
+                    }
+                }
+                secondStored.countDown();
+            }
+        };
+        AuditFailureHandler handler = new AuditFailureHandler() {
+            @Override public void handle(AuditEvent event, Throwable error) {
+                if ("first".equals(event.getEventId())) {
+                    firstFailed.countDown();
+                }
+            }
+        };
+        AsyncAuditDispatcher dispatcher = new AsyncAuditDispatcher(10, 1, store, handler,
+                OverflowPolicy.BLOCK, 50L, null);
+        AuditEvent first = new AuditEvent();
+        first.setEventId("first");
+        AuditEvent second = new AuditEvent();
+        second.setEventId("second");
+
+        dispatcher.dispatch(first);
+        assertTrue(firstFailed.await(2, TimeUnit.SECONDS), "store Error must reach failure handler");
+        dispatcher.dispatch(second);
+        assertTrue(secondStored.await(2, TimeUnit.SECONDS), "consumer must survive store Error");
+        dispatcher.shutdown(3000);
+    }
+
+    @Test
+    void failureHandlerErrorDoesNotStopConsumer() throws Exception {
+        final CountDownLatch secondStored = new CountDownLatch(1);
+        AuditStore store = new AuditStore() {
+            @Override public void write(List<AuditEvent> events) {
+                for (AuditEvent event : events) {
+                    if ("first".equals(event.getEventId())) {
+                        throw new IllegalStateException("db down");
+                    }
+                }
+                secondStored.countDown();
+            }
+        };
+        AuditFailureHandler throwingHandler = new AuditFailureHandler() {
+            @Override public void handle(AuditEvent event, Throwable error) {
+                if ("first".equals(event.getEventId())) {
+                    throw new AssertionError("dead letter unavailable");
+                }
+            }
+        };
+        AsyncAuditDispatcher dispatcher = new AsyncAuditDispatcher(10, 1, store, throwingHandler,
+                OverflowPolicy.BLOCK, 50L, null);
+        AuditEvent first = new AuditEvent();
+        first.setEventId("first");
+        AuditEvent second = new AuditEvent();
+        second.setEventId("second");
+
+        dispatcher.dispatch(first);
+        Thread.sleep(300L);
+        dispatcher.dispatch(second);
+        assertTrue(secondStored.await(2, TimeUnit.SECONDS), "consumer must survive failure handler Error");
+        dispatcher.shutdown(3000);
+    }
+
+    @Test
     void customExecutorCanPropagateThreadContextAndReceivesShutdown() {
         final ThreadLocal<String> context = new ThreadLocal<String>();
         final java.util.concurrent.atomic.AtomicReference<String> seen =

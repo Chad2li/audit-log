@@ -12,8 +12,8 @@
 #   bash test-script/docker-es.sh clean            # 删除所有本脚本创建的容器
 #
 # 环境变量:
-#   ES7_IMAGE      默认 docker.elastic.co/elasticsearch/elasticsearch:7.17.24
-#   ES8_IMAGE      默认 docker.elastic.co/elasticsearch/elasticsearch:8.3.3
+#   ES7_IMAGE      默认 docker.elastic.co/elasticsearch/elasticsearch:7.17.29
+#   ES8_IMAGE      默认 docker.elastic.co/elasticsearch/elasticsearch:8.19.26
 #   ES7_PORT       默认 9200
 #   ES8_PORT       默认 9201（与 ES7 同时运行时端口不能冲突）
 #   ES_HEAP        默认 512m
@@ -29,8 +29,8 @@
 # 说明: 两个版本可同时运行；容器数据为匿名卷，stop/clean 时一并删除。
 set -euo pipefail
 
-ES7_IMAGE="${ES7_IMAGE:-docker.elastic.co/elasticsearch/elasticsearch:7.17.24}"
-ES8_IMAGE="${ES8_IMAGE:-docker.elastic.co/elasticsearch/elasticsearch:8.3.3}"
+ES7_IMAGE="${ES7_IMAGE:-docker.elastic.co/elasticsearch/elasticsearch:7.17.29}"
+ES8_IMAGE="${ES8_IMAGE:-docker.elastic.co/elasticsearch/elasticsearch:8.19.26}"
 ES7_PORT="${ES7_PORT:-9200}"
 ES8_PORT="${ES8_PORT:-9201}"
 ES_HEAP="${ES_HEAP:-512m}"

@@ -8,7 +8,6 @@ import co.elastic.clients.elasticsearch.core.BulkRequest;
 import co.elastic.clients.elasticsearch.core.BulkResponse;
 import co.elastic.clients.elasticsearch.core.DeleteByQueryRequest;
 import co.elastic.clients.elasticsearch.core.bulk.BulkResponseItem;
-import co.elastic.clients.json.JsonData;
 import io.github.chad2li.audit.storage.es.EsAuditClient;
 import io.github.chad2li.audit.storage.es.EsAuditClientException;
 import io.github.chad2li.audit.storage.es.EsAuditDocument;
@@ -65,7 +64,7 @@ public class ElasticsearchJavaEsAuditClient implements EsAuditClient {
     public long deleteByCreatedAtBefore(String index, long cutoffEpochMillis, int maxDocs) {
         DeleteByQueryRequest.Builder builder = new DeleteByQueryRequest.Builder()
                 .index(index)
-                .query(q -> q.range(r -> r.field("createdAt").lt(JsonData.of(cutoffEpochMillis))))
+                .query(q -> q.range(r -> r.longNumber(ln -> ln.field("createdAt").lt(cutoffEpochMillis))))
                 .conflicts(Conflicts.Proceed);
         if (maxDocs > 0) {
             builder.maxDocs((long) maxDocs);
