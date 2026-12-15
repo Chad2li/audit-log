@@ -61,7 +61,18 @@ public class AsyncAuditDispatcher implements AuditDispatcher {
         this.executor.execute(new Runnable() {
             @Override public void run() {
                 try {
-                    consume();
+                    // consume() 只提交一次：任何逃逸的 Throwable 都导致消费永久停止，因此失败后重启循环。
+                    while (true) {
+                        try {
+                            consume();
+                            return;
+                        } catch (Throwable t) {
+                            log.error("audit dispatch consumer failed, restarting", t);
+                            if (!running && queue.isEmpty()) {
+                                return;
+                            }
+                        }
+                    }
                 } finally {
                     consumerDone.countDown();
                 }
@@ -140,7 +151,7 @@ public class AsyncAuditDispatcher implements AuditDispatcher {
         }
         try {
             failureHandler.handle(event, error);
-        } catch (RuntimeException e) {
+        } catch (Throwable e) {
             log.error("audit failure handler failed, event={}", event.getEventId(), e);
         }
     }
@@ -180,7 +191,7 @@ public class AsyncAuditDispatcher implements AuditDispatcher {
         }
         try {
             writeBatch(batch);
-        } catch (RuntimeException e) {
+        } catch (Throwable e) {
             log.error("audit dispatch loop failed, batchSize={}", batch.size(), e);
             for (AuditEvent event : batch) {
                 handleFailure(event, e);

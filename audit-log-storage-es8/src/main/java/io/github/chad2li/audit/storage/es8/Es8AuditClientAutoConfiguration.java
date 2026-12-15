@@ -54,7 +54,9 @@ public class Es8AuditClientAutoConfiguration {
         return builder.build();
     }
 
-    @Bean
+    // ElasticsearchClient 在 8.19 起实现 Closeable，Spring 推断 destroyMethod 会在容器关闭时
+    // 连带关闭宿主 RestClient；REST 客户端生命周期由 RestClient Bean 自行管理。
+    @Bean(destroyMethod = "")
     @ConditionalOnMissingBean
     public ElasticsearchClient auditEsElasticsearchClient(RestClient restClient,
                                                          ObjectProvider<JsonpMapper> mapperProvider) {

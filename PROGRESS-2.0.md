@@ -50,3 +50,11 @@
 - 修复 2.0.0 重构 `SqlSupport` 时回退的 JSqlParser 5.x 运行时兼容：`Insert.getColumns()` 改为按名反射（5.2 返回类型由 `List` 变为 `ExpressionList`）；`UpdateSet` 表达式读取恢复 `getExpressions` / `getValues` 候选名（5.2 已改名 `getValues`，否则 SET 占位符偏移错算）。
 - 新增 `-Pjsqlparser-5` 测试 profile：主代码按 4.6 编译，Surefire 运行期替换为 5.2；新增 `test-script/test-jsqlparser5.sh` 并纳入 `run-all.sh`。
 - 版本号 2.0.0 → 2.0.1。
+
+## 2.0.2（2026-12-15）
+
+- 修复异步投递消费线程遇到 `Error` 会永久停止的问题：`consume()` 任务外层捕获 `Throwable` 并重启循环，`safeWriteBatch` / `handleFailure` 改为捕获 `Throwable`；新增 `storeErrorDoesNotStopConsumer`、`failureHandlerErrorDoesNotStopConsumer` 回归测试。
+- ES7 客户端升级 `7.15.1 → 7.17.29`：适配 `XContentType` 包迁移到 `org.elasticsearch.xcontent`；真实 ES 7.17.29 集成测试通过。
+- ES8 客户端升级 `8.3.3 → 8.19.26`：`RangeQuery` 适配为类型化联合 `longNumber(...)`；`ElasticsearchClient` 在 8.19 起实现 `Closeable`，自动配置 Bean 设置 `destroyMethod = ""`，避免容器关闭时连带关闭宿主 `RestClient`；真实 ES 8.19.26 集成测试通过。
+- `test-script/docker-es.sh` 默认镜像与测试桩版本号同步为 7.17.29 / 8.19.26；`bash test-script/test-es.sh` 对两个真实集群均通过。
+- 版本号 2.0.1 → 2.0.2。
