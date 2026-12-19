@@ -9,24 +9,60 @@ import co.elastic.clients.elasticsearch.core.BulkResponse;
 import co.elastic.clients.elasticsearch.core.DeleteByQueryRequest;
 import co.elastic.clients.elasticsearch.core.DeleteByQueryResponse;
 import co.elastic.clients.elasticsearch.core.bulk.BulkResponseItem;
+import co.elastic.clients.transport.ElasticsearchTransport;
+import co.elastic.clients.transport.rest_client.RestClientTransport;
 import io.github.chad2li.audit.storage.es.EsAuditClient;
 import io.github.chad2li.audit.storage.es.EsAuditClientException;
 import io.github.chad2li.audit.storage.es.EsAuditDocument;
 import io.github.chad2li.audit.storage.es.EsDeleteResult;
+import org.apache.http.util.EntityUtils;
+import org.elasticsearch.client.Request;
+import org.elasticsearch.client.Response;
+import org.elasticsearch.client.ResponseException;
+import org.elasticsearch.client.RestClient;
 
 import java.io.IOException;
 import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** 基于 ES 8 {@code ElasticsearchClient} 的实现。 */
 public class ElasticsearchJavaEsAuditClient implements EsAuditClient {
     private static final int MAX_REASONS = 3;
+    private static final Pattern CAT_INDEX_NAME = Pattern.compile("\"index\"\\s*:\\s*\"([^\"]+)\"");
 
     private final ElasticsearchClient client;
+    private final RestClient restClient;
 
     public ElasticsearchJavaEsAuditClient(ElasticsearchClient client) {
+        this(client, extractRestClient(client));
+    }
+
+    public ElasticsearchJavaEsAuditClient(ElasticsearchClient client, RestClient restClient) {
+        if (client == null) {
+            throw new IllegalArgumentException("ElasticsearchClient must not be null");
+        }
+        if (restClient == null) {
+            throw new IllegalArgumentException("RestClient must not be null");
+        }
         this.client = client;
+        this.restClient = restClient;
+    }
+
+    /** 从 ElasticsearchClient 的本机 transport 提取 RestClient；非 REST transport 抛 IllegalStateException。 */
+    public static RestClient extractRestClient(ElasticsearchClient client) {
+        if (client == null) {
+            throw new IllegalArgumentException("ElasticsearchClient must not be null");
+        }
+        ElasticsearchTransport transport = client._transport();
+        if (transport instanceof RestClientTransport) {
+            return ((RestClientTransport) transport).restClient();
+        }
+        throw new IllegalStateException("cannot extract RestClient from ElasticsearchClient transport; "
+                + "register a RestClient bean for audit index admin operations");
     }
 
     @Override
@@ -142,6 +178,81 @@ public class ElasticsearchJavaEsAuditClient implements EsAuditClient {
             throw new EsAuditClientException("create index failed for index " + index, e);
         } catch (RuntimeException e) {
             throw new EsAuditClientException("create index failed for index " + index, e);
+        }
+    }
+
+    @Override
+    public boolean ilmPolicyExists(String policyName) {
+        try {
+            Response response = restClient.performRequest(
+                    new Request("HEAD", "/_ilm/policy/" + policyName));
+            return response.getStatusLine().getStatusCode() < 300;
+        } catch (ResponseException e) {
+            if (e.getResponse() != null
+                    && e.getResponse().getStatusLine().getStatusCode() == 404) {
+                return false;
+            }
+            throw new EsAuditClientException("check ilm policy failed for " + policyName, e);
+        } catch (IOException e) {
+            throw new EsAuditClientException("check ilm policy failed for " + policyName, e);
+        } catch (RuntimeException e) {
+            throw new EsAuditClientException("check ilm policy failed for " + policyName, e);
+        }
+    }
+
+    @Override
+    public void putIlmPolicy(String policyName, String body) {
+        send("PUT", "/_ilm/policy/" + policyName, body, "put ilm policy failed for " + policyName);
+    }
+
+    @Override
+    public void putIndexTemplate(String templateName, String body) {
+        send("PUT", "/_index_template/" + templateName, body,
+                "put index template failed for " + templateName);
+    }
+
+    @Override
+    public void putAlias(String index, String alias) {
+        send("PUT", "/" + index + "/_alias/" + alias, null,
+                "put alias failed for index " + index + " alias " + alias);
+    }
+
+    @Override
+    public void putIndexSettings(String index, String body) {
+        send("PUT", "/" + index + "/_settings", body,
+                "put index settings failed for index " + index);
+    }
+
+    @Override
+    public List<String> listIndices(String pattern) {
+        Response response = send("GET",
+                "/_cat/indices/" + pattern + "?format=json&h=index", null,
+                "list indices failed for pattern " + pattern);
+        List<String> names = new ArrayList<String>();
+        try {
+            String json = response.getEntity() == null
+                    ? "" : EntityUtils.toString(response.getEntity(), StandardCharsets.UTF_8);
+            Matcher matcher = CAT_INDEX_NAME.matcher(json);
+            while (matcher.find()) {
+                names.add(matcher.group(1));
+            }
+        } catch (IOException e) {
+            throw new EsAuditClientException("list indices failed for pattern " + pattern, e);
+        }
+        return names;
+    }
+
+    private Response send(String method, String path, String body, String error) {
+        Request request = new Request(method, path);
+        if (body != null) {
+            request.setJsonEntity(body);
+        }
+        try {
+            return restClient.performRequest(request);
+        } catch (IOException e) {
+            throw new EsAuditClientException(error, e);
+        } catch (RuntimeException e) {
+            throw new EsAuditClientException(error, e);
         }
     }
 

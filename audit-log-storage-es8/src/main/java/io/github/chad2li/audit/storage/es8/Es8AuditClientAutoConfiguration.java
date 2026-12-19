@@ -47,7 +47,16 @@ public class Es8AuditClientAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public EsAuditClient es8AuditClient(ElasticsearchClient client) {
-        return new ElasticsearchJavaEsAuditClient(client);
+    public EsAuditClient es8AuditClient(ElasticsearchClient client, ObjectProvider<RestClient> restClients) {
+        RestClient restClient;
+        try {
+            restClient = ElasticsearchJavaEsAuditClient.extractRestClient(client);
+        } catch (IllegalStateException e) {
+            restClient = restClients.getIfAvailable();
+            if (restClient == null) {
+                throw e;
+            }
+        }
+        return new ElasticsearchJavaEsAuditClient(client, restClient);
     }
 }
