@@ -32,6 +32,11 @@ final class StubEsServer implements AutoCloseable {
     volatile long versionConflicts = 0L;
     volatile boolean timedOut = false;
     volatile String deleteFailures = "[]";
+    volatile boolean ilmExists = false;
+    volatile int adminStatus = 200;
+    volatile String adminResponse = "{\"acknowledged\":true}";
+    volatile int listStatus = 200;
+    volatile String listResponse = "[]";
 
     StubEsServer() throws IOException {
         this.server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -71,12 +76,23 @@ final class StubEsServer implements AutoCloseable {
                     + ",\"noops\":0,\"retries\":{\"bulk\":0,\"search\":0},\"throttled_millis\":0,"
                     + "\"requests_per_second\":-1.0,\"throttled_until_millis\":0,\"failures\":"
                     + deleteFailures + "}");
+        } else if ("GET".equals(method) && path.startsWith("/_cat/indices/")) {
+            send(exchange, listStatus, listStatus == 200 ? listResponse : errorBody("list boom", listStatus));
+        } else if ("HEAD".equals(method) && path.startsWith("/_ilm/policy/")) {
+            exchange.sendResponseHeaders(ilmExists ? 200 : 404, -1);
+            exchange.close();
         } else if ("HEAD".equals(method)) {
             exchange.getResponseHeaders().add("X-Elastic-Product", "Elasticsearch");
             exchange.sendResponseHeaders(indexHeadStatus, -1);
             exchange.close();
         } else if ("PUT".equals(method)) {
-            send(exchange, createIndexStatus, createIndexResponse);
+            boolean admin = path.startsWith("/_index_template/") || path.startsWith("/_ilm/policy/")
+                    || path.contains("/_alias/") || path.endsWith("/_settings");
+            if (admin) {
+                send(exchange, adminStatus, adminStatus == 200 ? adminResponse : errorBody("admin boom", adminStatus));
+            } else {
+                send(exchange, createIndexStatus, createIndexResponse);
+            }
         } else {
             send(exchange, 404, "{\"error\":\"not found\",\"status\":404}");
         }

@@ -1,7 +1,11 @@
 package io.github.chad2li.audit.storage.es8;
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
+import co.elastic.clients.json.JsonpMapper;
 import co.elastic.clients.json.jackson.JacksonJsonpMapper;
+import co.elastic.clients.transport.ElasticsearchTransport;
+import co.elastic.clients.transport.Endpoint;
+import co.elastic.clients.transport.TransportOptions;
 import co.elastic.clients.transport.rest_client.RestClientTransport;
 import io.github.chad2li.audit.storage.es.EsAuditClient;
 import io.github.chad2li.audit.storage.es.EsAuditProperties;
@@ -137,6 +141,83 @@ class Es8AuditClientAutoConfigurationTest {
 
         assertTrue(host.info().version().number().startsWith("8."));
         transport.close();
+    }
+
+    private static ElasticsearchClient nonRestClient() {
+        ElasticsearchTransport transport = new ElasticsearchTransport() {
+            @Override
+            public <RequestT, ResponseT, ErrorT> ResponseT performRequest(
+                    RequestT request, Endpoint<RequestT, ResponseT, ErrorT> endpoint,
+                    TransportOptions options) {
+                throw new UnsupportedOperationException("not used");
+            }
+
+            @Override
+            public <RequestT, ResponseT, ErrorT> java.util.concurrent.CompletableFuture<ResponseT> performRequestAsync(
+                    RequestT request, Endpoint<RequestT, ResponseT, ErrorT> endpoint,
+                    TransportOptions options) {
+                throw new UnsupportedOperationException("not used");
+            }
+
+            @Override
+            public JsonpMapper jsonpMapper() {
+                return new JacksonJsonpMapper();
+            }
+
+            @Override
+            public TransportOptions options() {
+                return null;
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        return new ElasticsearchClient(transport);
+    }
+
+    @Test
+    void nonRestClientWithoutRestClientBeanFailsFast() {
+        ElasticsearchClient host = nonRestClient();
+        AnnotationConfigApplicationContext ctx = newContext();
+        ctx.registerBean("hostElasticsearchClient", ElasticsearchClient.class, () -> host,
+                bd -> bd.setDestroyMethodName(""));
+        ctx.register(Es8AuditClientAutoConfiguration.class);
+        try {
+            RuntimeException e = assertThrows(RuntimeException.class, ctx::refresh);
+            assertTrue(e.getMessage().contains("RestClient"), e.getMessage());
+        } finally {
+            try {
+                ctx.close();
+            } catch (RuntimeException ignored) {
+                // 刷新失败可能已关闭部分上下文
+            }
+        }
+    }
+
+    @Test
+    void nonRestClientFallsBackToRestClientBean() {
+        ElasticsearchClient host = nonRestClient();
+        RestClient restClient = hostRestClient();
+        AnnotationConfigApplicationContext ctx = newContext();
+        ctx.registerBean("hostElasticsearchClient", ElasticsearchClient.class, () -> host,
+                bd -> bd.setDestroyMethodName(""));
+        ctx.registerBean("hostRestClient", RestClient.class, () -> restClient,
+                bd -> bd.setDestroyMethodName(""));
+        ctx.register(Es8AuditClientAutoConfiguration.class);
+        ctx.refresh();
+        try {
+            EsAuditClient auditClient = ctx.getBean(EsAuditClient.class);
+            auditClient.putAlias("abc-20261219", "abc--");
+            assertEquals(1, server.requestCount("/abc-20261219/_alias/abc--"));
+        } finally {
+            ctx.close();
+            try {
+                restClient.close();
+            } catch (IOException ignored) {
+                // ignore
+            }
+        }
     }
 
     @Test
