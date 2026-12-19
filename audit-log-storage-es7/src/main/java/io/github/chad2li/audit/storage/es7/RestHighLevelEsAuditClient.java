@@ -12,21 +12,33 @@ import org.elasticsearch.index.query.QueryBuilders;
 import org.elasticsearch.index.reindex.BulkByScrollResponse;
 import org.elasticsearch.index.reindex.DeleteByQueryRequest;
 import org.elasticsearch.index.reindex.ScrollableHitSource;
+import org.elasticsearch.client.Request;
 import org.elasticsearch.client.RequestOptions;
+import org.elasticsearch.client.Response;
+import org.elasticsearch.client.ResponseException;
+import org.elasticsearch.client.RestClient;
 import org.elasticsearch.client.RestHighLevelClient;
 import org.elasticsearch.client.indices.CreateIndexRequest;
 import org.elasticsearch.client.indices.GetIndexRequest;
+import org.apache.http.util.EntityUtils;
 import org.elasticsearch.xcontent.XContentType;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** 基于 ES 7 {@code RestHighLevelClient} 的实现。 */
 public class RestHighLevelEsAuditClient implements EsAuditClient {
+    private static final Pattern CAT_INDEX_NAME = Pattern.compile("\"index\"\\s*:\\s*\"([^\"]+)\"");
     private final RestHighLevelClient client;
+    private final RestClient restClient;
 
     public RestHighLevelEsAuditClient(RestHighLevelClient client) {
         this.client = client;
+        this.restClient = client.getLowLevelClient();
     }
 
     @Override
@@ -138,6 +150,81 @@ public class RestHighLevelEsAuditClient implements EsAuditClient {
                 return;
             }
             throw new EsAuditClientException("create index failed for index " + index, e);
+        }
+    }
+
+    @Override
+    public boolean ilmPolicyExists(String policyName) {
+        try {
+            Response response = restClient.performRequest(
+                    new Request("HEAD", "/_ilm/policy/" + policyName));
+            return response.getStatusLine().getStatusCode() < 300;
+        } catch (ResponseException e) {
+            if (e.getResponse() != null
+                    && e.getResponse().getStatusLine().getStatusCode() == 404) {
+                return false;
+            }
+            throw new EsAuditClientException("check ilm policy failed for " + policyName, e);
+        } catch (IOException e) {
+            throw new EsAuditClientException("check ilm policy failed for " + policyName, e);
+        } catch (RuntimeException e) {
+            throw new EsAuditClientException("check ilm policy failed for " + policyName, e);
+        }
+    }
+
+    @Override
+    public void putIlmPolicy(String policyName, String body) {
+        send("PUT", "/_ilm/policy/" + policyName, body, "put ilm policy failed for " + policyName);
+    }
+
+    @Override
+    public void putIndexTemplate(String templateName, String body) {
+        send("PUT", "/_index_template/" + templateName, body,
+                "put index template failed for " + templateName);
+    }
+
+    @Override
+    public void putAlias(String index, String alias) {
+        send("PUT", "/" + index + "/_alias/" + alias, null,
+                "put alias failed for index " + index + " alias " + alias);
+    }
+
+    @Override
+    public void putIndexSettings(String index, String body) {
+        send("PUT", "/" + index + "/_settings", body,
+                "put index settings failed for index " + index);
+    }
+
+    @Override
+    public List<String> listIndices(String pattern) {
+        Response response = send("GET",
+                "/_cat/indices/" + pattern + "?format=json&h=index", null,
+                "list indices failed for pattern " + pattern);
+        List<String> names = new ArrayList<String>();
+        try {
+            String json = response.getEntity() == null
+                    ? "" : EntityUtils.toString(response.getEntity(), StandardCharsets.UTF_8);
+            Matcher matcher = CAT_INDEX_NAME.matcher(json);
+            while (matcher.find()) {
+                names.add(matcher.group(1));
+            }
+        } catch (IOException e) {
+            throw new EsAuditClientException("list indices failed for pattern " + pattern, e);
+        }
+        return names;
+    }
+
+    private Response send(String method, String path, String body, String error) {
+        Request request = new Request(method, path);
+        if (body != null) {
+            request.setJsonEntity(body);
+        }
+        try {
+            return restClient.performRequest(request);
+        } catch (IOException e) {
+            throw new EsAuditClientException(error, e);
+        } catch (RuntimeException e) {
+            throw new EsAuditClientException(error, e);
         }
     }
 

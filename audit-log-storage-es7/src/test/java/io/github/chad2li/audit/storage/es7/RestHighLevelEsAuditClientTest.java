@@ -175,4 +175,87 @@ class RestHighLevelEsAuditClientTest {
         assertTrue(e.getMessage().contains("failures"), e.getMessage());
     }
 
+    @Test
+    void putIlmPolicySendsBody() {
+        client.putIlmPolicy("abc-policy", "{\"policy\":{}}");
+
+        assertEquals("{\"policy\":{}}", server.lastBody("/_ilm/policy/abc-policy"));
+        assertEquals(1, server.requestCount("/_ilm/policy/abc-policy"));
+    }
+
+    @Test
+    void ilmPolicyExistsUsesHead() {
+        server.ilmExists = true;
+        assertTrue(client.ilmPolicyExists("abc-policy"));
+        server.ilmExists = false;
+        assertFalse(client.ilmPolicyExists("abc-policy"));
+    }
+
+    @Test
+    void putIndexTemplateSendsBody() {
+        client.putIndexTemplate("abc-template", "{\"index_patterns\":[\"abc-*\"]}");
+
+        assertEquals("{\"index_patterns\":[\"abc-*\"]}", server.lastBody("/_index_template/abc-template"));
+    }
+
+    @Test
+    void putAliasUsesAliasEndpoint() {
+        client.putAlias("abc-t1-20261219", "abc--t1");
+
+        assertEquals(1, server.requestCount("/abc-t1-20261219/_alias/abc--t1"));
+    }
+
+    @Test
+    void putIndexSettingsSendsBody() {
+        client.putIndexSettings("abc-t1-20261219", "{\"index.lifecycle.name\":\"abc-policy\"}");
+
+        assertEquals("{\"index.lifecycle.name\":\"abc-policy\"}",
+                server.lastBody("/abc-t1-20261219/_settings"));
+    }
+
+    @Test
+    void listIndicesParsesCatResponse() {
+        server.listResponse = "[{\"index\":\"abc-20261218\"},{\"index\":\"abc-t1-20261218\"}]";
+
+        List<String> names = client.listIndices("abc-*");
+
+        assertEquals(2, names.size());
+        assertEquals("abc-20261218", names.get(0));
+        assertEquals("abc-t1-20261218", names.get(1));
+    }
+
+    @Test
+    void listIndicesEmptyResponseReturnsEmpty() {
+        server.listResponse = "[]";
+
+        assertTrue(client.listIndices("abc-*").isEmpty());
+    }
+
+    @Test
+    void adminFailuresAreWrapped() {
+        server.adminStatus = 500;
+
+        EsAuditClientException e = assertThrows(EsAuditClientException.class,
+                () -> client.putIndexTemplate("abc-template", "{}"));
+        assertTrue(e.getMessage().contains("put index template failed"), e.getMessage());
+    }
+
+    @Test
+    void listFailureIsWrapped() {
+        server.listStatus = 500;
+
+        EsAuditClientException e = assertThrows(EsAuditClientException.class,
+                () -> client.listIndices("abc-*"));
+        assertTrue(e.getMessage().contains("list indices failed"), e.getMessage());
+    }
+
+    @Test
+    void putAliasFailureIsWrapped() {
+        server.adminStatus = 400;
+
+        EsAuditClientException e = assertThrows(EsAuditClientException.class,
+                () -> client.putAlias("abc-20261219", "abc--"));
+        assertTrue(e.getMessage().contains("put alias failed"), e.getMessage());
+    }
+
 }
