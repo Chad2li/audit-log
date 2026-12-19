@@ -10,6 +10,7 @@ public final class EsAuditMapping {
     private static final String RESOURCE = "es/audit-log-mapping.json";
 
     private static volatile String cached;
+    private static volatile String cachedMappings;
 
     private EsAuditMapping() {
     }
@@ -19,6 +20,24 @@ public final class EsAuditMapping {
         if (value == null) {
             value = readResource();
             cached = value;
+        }
+        return value;
+    }
+
+    /** 返回纯 mappings JSON 对象（用于索引模板）。 */
+    public static String loadMappings() {
+        String value = cachedMappings;
+        if (value == null) {
+            String full = load();
+            int key = full.indexOf("\"mappings\"");
+            int colon = key < 0 ? -1 : full.indexOf(':', key);
+            int start = colon < 0 ? -1 : full.indexOf('{', colon);
+            int end = full.lastIndexOf('}');
+            if (start < 0 || end <= start) {
+                throw new IllegalStateException("invalid mapping resource: missing mappings object");
+            }
+            value = full.substring(start, end).trim();
+            cachedMappings = value;
         }
         return value;
     }

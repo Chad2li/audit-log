@@ -23,10 +23,12 @@ public class EsAuditStorageAutoConfiguration {
     @Bean
     public AuditStorageProvider esStorageProvider(ObjectProvider<EsAuditClient> client,
                                                   EsAuditProperties esProperties,
-                                                  Environment environment) {
+                                                  Environment environment,
+                                                  ObjectProvider<EsIndexNameStrategy> strategies) {
         int retentionDays = org.springframework.boot.context.properties.bind.Binder.get(environment)
                 .bind("audit.retention.days", Integer.class).orElse(180);
-        return new EsStorageProvider(client.getIfAvailable(), esProperties, retentionDays);
+        EsIndexNameStrategy strategy = strategies.getIfAvailable(() -> new TemplateEsIndexNameStrategy(esProperties));
+        return new EsStorageProvider(client.getIfAvailable(), esProperties, strategy, retentionDays);
     }
 
     static final class EsStorageProvider implements AuditStorageProvider {
@@ -34,7 +36,8 @@ public class EsAuditStorageAutoConfiguration {
         private final AuditCleaner cleaner;
         private final String unavailableReason;
 
-        EsStorageProvider(EsAuditClient client, EsAuditProperties properties, int retentionDays) {
+        EsStorageProvider(EsAuditClient client, EsAuditProperties properties,
+                          EsIndexNameStrategy strategy, int retentionDays) {
             if (client == null) {
                 this.store = null;
                 this.cleaner = null;
@@ -43,8 +46,10 @@ public class EsAuditStorageAutoConfiguration {
                         + "check the elasticsearch client configuration."
                         : null;
             } else {
-                this.store = new EsAuditStore(client, properties);
-                this.cleaner = new EsAuditCleaner(client, properties, retentionDays);
+                EsIndexNameStrategy effective = strategy == null
+                        ? new TemplateEsIndexNameStrategy(properties) : strategy;
+                this.store = new EsAuditStore(client, properties, effective, retentionDays);
+                this.cleaner = new EsAuditCleaner(client, properties, retentionDays, effective);
                 this.unavailableReason = null;
             }
         }

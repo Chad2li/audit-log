@@ -1,5 +1,6 @@
 package io.github.chad2li.audit.storage.es;
 
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -53,4 +54,47 @@ public interface EsAuditClient {
      * @param createIndexBody 建索引请求体 JSON
      */
     void createIndex(String index, String createIndexBody);
+
+    /** 判断 ILM 策略是否存在。 */
+    default boolean ilmPolicyExists(String policyName) {
+        throw unsupported("ilmPolicyExists");
+    }
+
+    /** 创建或更新 ILM 策略。 */
+    default void putIlmPolicy(String policyName, String body) {
+        throw unsupported("putIlmPolicy");
+    }
+
+    /** 创建或更新 composable 索引模板。 */
+    default void putIndexTemplate(String templateName, String body) {
+        throw unsupported("putIndexTemplate");
+    }
+
+    /** 幂等添加别名。 */
+    default void putAlias(String index, String alias) {
+        throw unsupported("putAlias");
+    }
+
+    /** 更新已存在索引的设置（用于补写 ILM 等）。 */
+    default void putIndexSettings(String index, String body) {
+        throw unsupported("putIndexSettings");
+    }
+
+    /**
+     * 列出匹配模式的真实索引名（不含别名）。模式不含 {@code *} 时退化为精确存在检查；
+     * 含通配符时旧实现默认不支持并抛 {@link UnsupportedOperationException}。
+     */
+    default List<String> listIndices(String pattern) {
+        if (pattern == null || pattern.isEmpty()) {
+            return Collections.emptyList();
+        }
+        if (pattern.indexOf('*') >= 0) {
+            throw unsupported("listIndices with wildcard pattern: " + pattern);
+        }
+        return indexExists(pattern) ? Collections.singletonList(pattern) : Collections.<String>emptyList();
+    }
+
+    static UnsupportedOperationException unsupported(String operation) {
+        return new UnsupportedOperationException("EsAuditClient does not support " + operation);
+    }
 }
