@@ -30,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** 需要真实 ES 8：-Daudit.test.es.uri=http://127.0.0.1:9201。 */
 class Es8AuditClientIntegrationTest {
     private static final String INDEX = "audit_log_it_es8";
+    private static final String TENANT_INDEX = INDEX + "-t1";
     private static final String EVENT_ID = "es8-it-1";
     private static final String FRESH_ID = "es8-it-fresh";
 
@@ -50,10 +51,12 @@ class Es8AuditClientIntegrationTest {
         } catch (Exception e) {
             Assumptions.assumeTrue(false, "elasticsearch not reachable at " + uri + ": " + e);
         }
-        try {
-            client.indices().delete(d -> d.index(INDEX));
-        } catch (Exception ignored) {
-            // index does not exist yet
+        for (String index : new String[]{INDEX, TENANT_INDEX}) {
+            try {
+                client.indices().delete(d -> d.index(index));
+            } catch (Exception ignored) {
+                // index does not exist yet
+            }
         }
         properties = new EsAuditProperties();
         properties.setUris(Collections.singletonList(uri));
@@ -64,10 +67,12 @@ class Es8AuditClientIntegrationTest {
     @AfterAll
     static void tearDown() throws IOException {
         if (client != null) {
-            try {
-                client.indices().delete(d -> d.index(INDEX));
-            } catch (Exception ignored) {
-                // ignore
+            for (String index : new String[]{INDEX, TENANT_INDEX}) {
+                try {
+                    client.indices().delete(d -> d.index(index));
+                } catch (Exception ignored) {
+                    // ignore
+                }
             }
         }
         if (transport != null) {
@@ -155,9 +160,9 @@ class Es8AuditClientIntegrationTest {
         AuditEvent event = dbEvent();
         AuditEvent fresh = methodEvent();
         store.write(Arrays.asList(event, fresh));
-        client.indices().refresh(r -> r.index(INDEX));
+        client.indices().refresh(r -> r.index(INDEX, TENANT_INDEX));
 
-        GetResponse<Map> written = client.get(g -> g.index(INDEX).id(EVENT_ID), Map.class);
+        GetResponse<Map> written = client.get(g -> g.index(TENANT_INDEX).id(EVENT_ID), Map.class);
         assertTrue(written.found());
         Map<String, Object> source = (Map<String, Object>) written.source();
         assertDocument(source, "es8-it", "DB", 2);
@@ -197,7 +202,7 @@ class Es8AuditClientIntegrationTest {
         assertEquals("O1", ((Map<?, ?>) freshSource.get("contentJson")).get("orderNo"));
 
         // targetKeyJson 为 flattened，可按 targetKeyJson.id 检索
-        long flattened = client.count(c -> c.index(INDEX)
+        long flattened = client.count(c -> c.index(TENANT_INDEX)
                 .query(q -> q.term(t -> t.field("targetKeyJson.id").value("42")))).count();
         assertEquals(1L, flattened);
         long byType = client.count(c -> c.index(INDEX)
@@ -206,10 +211,10 @@ class Es8AuditClientIntegrationTest {
 
         event.setTitle("es8-it-rewrite");
         store.write(Collections.singletonList(event));
-        client.indices().refresh(r -> r.index(INDEX));
+        client.indices().refresh(r -> r.index(INDEX, TENANT_INDEX));
         assertEquals("es8-it-rewrite",
-                client.get(g -> g.index(INDEX).id(EVENT_ID), Map.class).source().get("title"));
-        long count = client.count(c -> c.index(INDEX)
+                client.get(g -> g.index(TENANT_INDEX).id(EVENT_ID), Map.class).source().get("title"));
+        long count = client.count(c -> c.index(TENANT_INDEX)
                 .query(q -> q.term(t -> t.field("eventId").value(EVENT_ID)))).count();
         assertEquals(1L, count);
 
@@ -217,8 +222,8 @@ class Es8AuditClientIntegrationTest {
         CleanResult result = cleaner.cleanExpired();
         assertTrue(result.getDeleted() >= 1, "deleted=" + result.getDeleted());
 
-        client.indices().refresh(r -> r.index(INDEX));
-        assertFalse(client.exists(e -> e.index(INDEX).id(EVENT_ID)).value());
+        client.indices().refresh(r -> r.index(INDEX, TENANT_INDEX));
+        assertFalse(client.exists(e -> e.index(TENANT_INDEX).id(EVENT_ID)).value());
         assertTrue(client.exists(e -> e.index(INDEX).id(FRESH_ID)).value(), "非过期事件不应被清理");
     }
 }

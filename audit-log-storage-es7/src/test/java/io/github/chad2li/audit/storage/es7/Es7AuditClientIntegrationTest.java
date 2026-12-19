@@ -35,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** 需要真实 ES 7：-Daudit.test.es.uri=http://127.0.0.1:9200。 */
 class Es7AuditClientIntegrationTest {
     private static final String INDEX = "audit_log_it_es7";
+    private static final String TENANT_INDEX = INDEX + "-t1";
     private static final String EVENT_ID = "es7-it-1";
     private static final String FRESH_ID = "es7-it-fresh";
 
@@ -52,10 +53,12 @@ class Es7AuditClientIntegrationTest {
         } catch (Exception e) {
             Assumptions.assumeTrue(false, "elasticsearch not reachable at " + uri + ": " + e);
         }
-        try {
-            client.indices().delete(new DeleteIndexRequest(INDEX), RequestOptions.DEFAULT);
-        } catch (ElasticsearchException ignored) {
-            // index does not exist yet
+        for (String index : new String[]{INDEX, TENANT_INDEX}) {
+            try {
+                client.indices().delete(new DeleteIndexRequest(index), RequestOptions.DEFAULT);
+            } catch (ElasticsearchException ignored) {
+                // index does not exist yet
+            }
         }
         properties = new EsAuditProperties();
         properties.setUris(Collections.singletonList(uri));
@@ -66,10 +69,12 @@ class Es7AuditClientIntegrationTest {
     @AfterAll
     static void tearDown() throws IOException {
         if (client != null) {
-            try {
-                client.indices().delete(new DeleteIndexRequest(INDEX), RequestOptions.DEFAULT);
-            } catch (Exception ignored) {
-                // ignore
+            for (String index : new String[]{INDEX, TENANT_INDEX}) {
+                try {
+                    client.indices().delete(new DeleteIndexRequest(index), RequestOptions.DEFAULT);
+                } catch (Exception ignored) {
+                    // ignore
+                }
             }
             client.close();
         }
@@ -77,6 +82,10 @@ class Es7AuditClientIntegrationTest {
 
     private static GetResponse get(String id) throws IOException {
         return client.get(new GetRequest(INDEX, id), RequestOptions.DEFAULT);
+    }
+
+    private static GetResponse getTenant(String id) throws IOException {
+        return client.get(new GetRequest(TENANT_INDEX, id), RequestOptions.DEFAULT);
     }
 
     private static AuditEvent dbEvent() {
@@ -159,9 +168,9 @@ class Es7AuditClientIntegrationTest {
         AuditEvent event = dbEvent();
         AuditEvent fresh = methodEvent();
         store.write(Arrays.asList(event, fresh));
-        client.indices().refresh(new RefreshRequest(INDEX), RequestOptions.DEFAULT);
+        client.indices().refresh(new RefreshRequest(INDEX, TENANT_INDEX), RequestOptions.DEFAULT);
 
-        GetResponse written = get(EVENT_ID);
+        GetResponse written = getTenant(EVENT_ID);
         assertTrue(written.isExists());
         Map<String, Object> source = written.getSourceAsMap();
         assertDocument(source, "es7-it", "DB", 2);
@@ -201,7 +210,7 @@ class Es7AuditClientIntegrationTest {
         assertEquals("O1", ((Map<?, ?>) freshSource.get("contentJson")).get("orderNo"));
 
         // targetKeyJson 为 flattened，可按 targetKeyJson.id 检索
-        CountRequest flattened = new CountRequest(INDEX)
+        CountRequest flattened = new CountRequest(TENANT_INDEX)
                 .query(QueryBuilders.termQuery("targetKeyJson.id", "42"));
         assertEquals(1L, client.count(flattened, RequestOptions.DEFAULT).getCount());
         CountRequest byType = new CountRequest(INDEX)
@@ -210,16 +219,16 @@ class Es7AuditClientIntegrationTest {
 
         event.setTitle("es7-it-rewrite");
         store.write(Collections.singletonList(event));
-        client.indices().refresh(new RefreshRequest(INDEX), RequestOptions.DEFAULT);
-        assertEquals("es7-it-rewrite", get(EVENT_ID).getSourceAsMap().get("title"));
-        CountRequest countRequest = new CountRequest(INDEX).query(QueryBuilders.termQuery("eventId", EVENT_ID));
+        client.indices().refresh(new RefreshRequest(INDEX, TENANT_INDEX), RequestOptions.DEFAULT);
+        assertEquals("es7-it-rewrite", getTenant(EVENT_ID).getSourceAsMap().get("title"));
+        CountRequest countRequest = new CountRequest(TENANT_INDEX).query(QueryBuilders.termQuery("eventId", EVENT_ID));
         assertEquals(1L, client.count(countRequest, RequestOptions.DEFAULT).getCount());
 
         EsAuditCleaner cleaner = new EsAuditCleaner(new RestHighLevelEsAuditClient(client), properties, 180);
         CleanResult result = cleaner.cleanExpired();
         assertTrue(result.getDeleted() >= 1, "deleted=" + result.getDeleted());
-        client.indices().refresh(new RefreshRequest(INDEX), RequestOptions.DEFAULT);
-        assertFalse(get(EVENT_ID).isExists());
+        client.indices().refresh(new RefreshRequest(INDEX, TENANT_INDEX), RequestOptions.DEFAULT);
+        assertFalse(getTenant(EVENT_ID).isExists());
         assertTrue(get(FRESH_ID).isExists(), "非过期事件不应被清理");
     }
 }

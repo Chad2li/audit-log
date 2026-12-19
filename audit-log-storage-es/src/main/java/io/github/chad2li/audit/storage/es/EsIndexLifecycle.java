@@ -99,7 +99,8 @@ public final class EsIndexLifecycle {
             throw new IllegalArgumentException("dynamic EsIndexNameStrategy must provide a valid baseName");
         }
         String pattern = strategy.indexPattern();
-        if (pattern == null || pattern.isEmpty() || !pattern.endsWith("*")) {
+        if (pattern == null || pattern.isEmpty() || !pattern.endsWith("*")
+                || !EsIndexNames.isValidPattern(pattern)) {
             throw new IllegalArgumentException("dynamic EsIndexNameStrategy must provide an indexPattern ending with *");
         }
     }

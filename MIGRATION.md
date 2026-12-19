@@ -1,5 +1,11 @@
 # 迁移说明
 
+## 2.1.0
+
+- ES 存储新增动态索引名策略（`audit.es.index` 支持日期占位符）、租户自动注入、模板/别名/ILM 托管与多索引清理。
+- **行为变化**：ES 存储中 `tenantId` 非空的审计事件，索引名会在原索引名后追加租户段（静态 `audit_log` → `audit_log-<tenant>`；动态 `abc-{yyyyMMdd}` → `abc-<tenant>-yyyyMMdd`）。历史数据不会自动迁移；清理同时覆盖 `audit_log` 与 `audit_log-*`。如依赖旧行为请先评估索引与查询。
+- 自定义 `EsAuditClient` 若需动态清理或模板/别名/ILM 托管，需实现新增的 default SPI 方法；静态无租户写入保持兼容。
+
 ## 2.0.0（非兼容）
 
 2.0 只保留 **METHOD**（业务方法）与 **DB**（表级 INSERT/UPDATE/DELETE）两种规则，单条规则不跨类型；两类规则可在同一应用共存，但产生独立事件。

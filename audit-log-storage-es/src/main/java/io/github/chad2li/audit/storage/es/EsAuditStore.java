@@ -40,7 +40,8 @@ public class EsAuditStore implements AuditStore {
             return;
         }
         if (strategy.indexPattern() == null || strategy.indexPattern().isEmpty()
-                || !strategy.indexPattern().endsWith("*")) {
+                || !strategy.indexPattern().endsWith("*")
+                || !EsIndexNames.isValidPattern(strategy.indexPattern())) {
             throw new IllegalArgumentException(
                     "dynamic EsIndexNameStrategy must provide an indexPattern ending with *");
         }

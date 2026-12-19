@@ -258,4 +258,18 @@ class RestHighLevelEsAuditClientTest {
         assertTrue(e.getMessage().contains("put alias failed"), e.getMessage());
     }
 
+
+    @Test
+    void adminMethodsRejectInvalidPathNames() {
+        assertThrows(IllegalArgumentException.class,
+                () -> client.putIndexTemplate("../evil", "{}"));
+        assertThrows(IllegalArgumentException.class,
+                () -> client.putIlmPolicy("Bad Policy", "{}"));
+        assertThrows(IllegalArgumentException.class,
+                () -> client.putAlias("abc", "../evil"));
+        assertThrows(IllegalArgumentException.class,
+                () -> client.putIndexSettings("abc/../../x", "{}"));
+        assertThrows(IllegalArgumentException.class,
+                () -> client.listIndices("abc*/../*"));
+    }
 }
