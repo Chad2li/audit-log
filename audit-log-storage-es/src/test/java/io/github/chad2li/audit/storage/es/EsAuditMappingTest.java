@@ -15,5 +15,11 @@ class EsAuditMappingTest {
         assertTrue(json.contains("\"targetType\": {\"type\": \"keyword\"}"));
         assertTrue(json.contains("\"targetKeyJson\": {\"type\": \"flattened\"}"));
         assertTrue(!json.contains("\"targetKey\""));
+        String mappings = EsAuditMapping.loadMappings();
+        assertTrue(mappings.startsWith("{"), mappings);
+        assertTrue(mappings.endsWith("}"), mappings);
+        assertTrue(mappings.contains("\"properties\""), mappings);
+        assertTrue(mappings.contains("\"createdAt\""), mappings);
+        assertTrue(!mappings.contains("\"mappings\""), mappings);
     }
 }

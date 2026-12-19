@@ -21,6 +21,43 @@ public class EsAuditProperties {
     private int socketTimeoutMillis = 30000;
     /** 清理时单批删除数量。 */
     private int cleanupBatchSize = 1000;
+    /** ILM 配置（仅动态索引且 auto-create-index=true 时生效）。 */
+    private Ilm ilm = new Ilm();
+    /** 具体索引就绪缓存有效期（秒），小于等于 0 表示每次校验。 */
+    private long indexCacheTtlSeconds = 300;
+
+    /** ILM 策略配置。 */
+    public static class Ilm {
+        private boolean enabled = true;
+        /** 为空时推导为 {@code <base>-policy}。 */
+        private String policyName;
+        /** 完整 ILM 策略请求体 JSON（含 policy）；为空时按清理保留天数生成默认策略且不覆盖已有策略。 */
+        private String policyBody;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public String getPolicyName() {
+            return policyName;
+        }
+
+        public void setPolicyName(String policyName) {
+            this.policyName = policyName;
+        }
+
+        public String getPolicyBody() {
+            return policyBody;
+        }
+
+        public void setPolicyBody(String policyBody) {
+            this.policyBody = policyBody;
+        }
+    }
 
     public List<String> getUris() {
         return uris;
@@ -84,6 +121,22 @@ public class EsAuditProperties {
 
     public void setCleanupBatchSize(int cleanupBatchSize) {
         this.cleanupBatchSize = cleanupBatchSize;
+    }
+
+    public Ilm getIlm() {
+        return ilm;
+    }
+
+    public void setIlm(Ilm ilm) {
+        this.ilm = ilm == null ? new Ilm() : ilm;
+    }
+
+    public long getIndexCacheTtlSeconds() {
+        return indexCacheTtlSeconds;
+    }
+
+    public void setIndexCacheTtlSeconds(long indexCacheTtlSeconds) {
+        this.indexCacheTtlSeconds = indexCacheTtlSeconds;
     }
 
     /**

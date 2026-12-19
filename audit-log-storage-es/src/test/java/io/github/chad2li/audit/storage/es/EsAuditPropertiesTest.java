@@ -19,6 +19,10 @@ class EsAuditPropertiesTest {
         assertEquals(1000, p.getConnectTimeoutMillis());
         assertEquals(30000, p.getSocketTimeoutMillis());
         assertEquals(1000, p.getCleanupBatchSize());
+        assertTrue(p.getIlm().isEnabled());
+        assertEquals(null, p.getIlm().getPolicyName());
+        assertEquals(null, p.getIlm().getPolicyBody());
+        assertEquals(300L, p.getIndexCacheTtlSeconds());
     }
 
     @Test
