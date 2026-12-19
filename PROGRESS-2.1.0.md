@@ -16,7 +16,7 @@
 | 5 | ES8 客户端管理与 RestClient 回退 | 已完成 | `ElasticsearchJavaEsAuditClient` 新增管理方法与 transport 提取；自动配置缺 `RestClient` Bean 时回退/启动失败；es7/es8 单元测试通过 |
 | 6 | 真实 ES 集成与脚本 | 已完成 | `test-script/test-es-index-strategy.sh` 自动探测 9200/9201，ES7 `Es7IndexStrategyIntegrationTest` 与 ES8 `Es8IndexStrategyIntegrationTest` 4 个场景全部通过且重复执行幂等；修复测试清理（ES8 禁用通配删除索引）与 ILM GET/HEAD 差异 |
 | 7 | 文档、版本 2.1.0 与全量回归 | 已完成 | README/MIGRATION 更新，pom 升至 2.1.0；设计文档复核补充 6 项（路径校验、ILM GET、嵌套 settings、ES8 通配删除、静态自定义策略清理、模板名长度）；`mvn -o clean test` 通过；`AUDIT_REQUIRE_REAL=1 AUDIT_MYSQL_PASSWORD=123456 bash test-script/run-all.sh` 25 个脚本全部 PASS（含真实 MySQL 逐条比对与 ES7/ES8 双集群集成） |
-| 8 | 发布与阿里云拉取验证 | 进行中 | |
+| 8 | 发布与阿里云拉取验证 | 进行中 | commit `d3ae626` 已推送 gitee/github；`deploy.sh` 构建成功，Central deploymentId `f424fa25-b8b9-4d48-a97e-58f398879772` 校验通过并自动发布；10 分钟后轮询阿里云（`/private/tmp/wait_aliyun_210.sh`） |
 
 ## 计划外发现
 
