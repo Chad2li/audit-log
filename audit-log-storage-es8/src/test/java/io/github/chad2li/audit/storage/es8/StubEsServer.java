@@ -78,9 +78,12 @@ final class StubEsServer implements AutoCloseable {
                     + deleteFailures + "}");
         } else if ("GET".equals(method) && path.startsWith("/_cat/indices/")) {
             send(exchange, listStatus, listStatus == 200 ? listResponse : errorBody("list boom", listStatus));
-        } else if ("HEAD".equals(method) && path.startsWith("/_ilm/policy/")) {
-            exchange.sendResponseHeaders(ilmExists ? 200 : 404, -1);
-            exchange.close();
+        } else if ("GET".equals(method) && path.startsWith("/_ilm/policy/")) {
+            if (ilmExists) {
+                send(exchange, 200, "{\"policy\":{}}");
+            } else {
+                send(exchange, 404, errorBody("policy not found", 404));
+            }
         } else if ("HEAD".equals(method)) {
             exchange.getResponseHeaders().add("X-Elastic-Product", "Elasticsearch");
             exchange.sendResponseHeaders(indexHeadStatus, -1);

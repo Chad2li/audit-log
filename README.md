@@ -1,6 +1,6 @@
 # audit-log
 
-面向合规与安全审计场景的 Java 审计日志 SDK（2.0.4）。核心只负责规则匹配、采集、渲染与投递；配置源、数据库采集、存储均以插件形式接入。Spring AOP 负责方法级拦截（METHOD），MyBatis 插件负责表级变更 diff（DB）。
+面向合规与安全审计场景的 Java 审计日志 SDK（2.1.0）。核心只负责规则匹配、采集、渲染与投递；配置源、数据库采集、存储均以插件形式接入。Spring AOP 负责方法级拦截（METHOD），MyBatis 插件负责表级变更 diff（DB）。
 
 2.0 是非兼容版本：只保留 **METHOD**（业务方法）与 **DB**（表级 INSERT/UPDATE/DELETE）两种规则，单条规则不跨类型，两类规则可以同时存在。不再支持 `collect.dbLog`、`maskColumns`、`conditionBefore/After` 和单值 `targetKey`。升级前请阅读 [MIGRATION.md](MIGRATION.md)。
 
@@ -29,19 +29,19 @@
 <dependency>
   <groupId>io.github.chad2li</groupId>
   <artifactId>audit-log-spring-boot-starter</artifactId>
-  <version>2.0.4</version>
+  <version>2.1.0</version>
 </dependency>
 <!-- 存储实现必须显式引入且只引入一个：storage-db 或 storage-es7/es8 -->
 <dependency>
   <groupId>io.github.chad2li</groupId>
   <artifactId>audit-log-storage-db</artifactId>
-  <version>2.0.4</version>
+  <version>2.1.0</version>
 </dependency>
 <!-- 需要表级 DB 审计时 -->
 <dependency>
   <groupId>io.github.chad2li</groupId>
   <artifactId>audit-log-intercept-mybatis</artifactId>
-  <version>2.0.4</version>
+  <version>2.1.0</version>
 </dependency>
 ```
 
@@ -188,9 +188,53 @@ audit:
     uris: [http://127.0.0.1:9200]
     username: elastic          # 可选
     password: changeme         # 可选
-    index: audit_log
+    index: audit_log           # 静态索引名或日期模板，如 audit_log-{yyyyMMdd}
     auto-create-index: true
+    index-cache-ttl-seconds: 300   # 具体索引就绪缓存秒数；<=0 每次写入校验
+    ilm:
+      enabled: true            # 动态 + auto-create=true 时创建并挂载 ILM
+      policy-name:             # 默认 <base>-policy
+      policy-body:             # 可选，完整 ILM 策略 JSON（含 policy）；默认按 retention.days 删除
 ```
+
+`audit.es.index` 支持的时间占位符（按事件 `createdAt` 与 JVM 默认时区渲染，可组合在 `{...}` 中）：`yyyy`、`yy`、`MM`、`dd`、`HH`、`mm`、`ss`、`Q`（输出 `q1`~`q4`）、`q`（输出 `1`~`4`）。示例：`audit_log-{yyyyMMdd}` → `audit_log-20261219`；`audit_log-{yyyyMM}`；`audit_log-{yyyyQ}` → `audit_log-2026q4`；`audit_log-{yyyy}`。动态模板要求首个 `{` 前为字面量前缀且以 `-`、`_` 或 `.` 结尾；未闭合括号、空 `{}`、未知 token 等配置错误在启动时抛 `IllegalArgumentException`。
+
+**租户自动注入**：`tenantId` 非空必须匹配 `^[a-z0-9][a-z0-9._-]*$`，否则写入抛 `IllegalArgumentException` 进入重试/死信。动态模板下租户插在基础名与日期之间：无租户 `abc-20261219`，租户 `t1` → `abc-t1-20261219`；静态索引名 `abc` 无租户为 `abc`、租户 `t1` 为 `abc-t1`。业务无租户时索引名与原配置一致。
+
+**三种模式**：
+
+| `index` | `auto-create-index` | 行为 |
+|---|---|---|
+| 静态（如 `abc`） | `false` | 直接写解析后的索引；不创建任何基础设施 |
+| 静态 | `true` | 首次写前按需创建具体索引（有租户时各租户独立索引）；不建模板/别名/ILM |
+| 动态（如 `abc-{yyyyMMdd}`） | `false` | 只解析并写入预建索引；不创建模板/别名/ILM |
+| 动态 | `true` | 首次写前自动引导：ILM 策略（默认 `<base>-policy`，`delete` 阶段为 `audit.retention.days`）、索引模板 `<base>-template`（mappings 同步、priority 200、不写别名），并为每个具体索引挂查询别名（幂等，预存在索引补写 ILM 设置与别名） |
+
+动态 + `auto-create-index=true` 的查询别名使用双分隔符：无租户 `<base>--`，租户 `t1` `<base>--t1`。按别名查询即可覆盖该租户（或无租户）所有周期索引，例如 `GET /abc--t1/_search`。清理行为：动态 + auto=true + ILM 启用时由 ILM 删除阶段负责，`EsAuditCleaner` 直接返回 `CleanResult(0,0,false)`；其余模式枚举具体索引（动态匹配 `<prefix>*`，静态覆盖 `abc` 与 `abc-*`）按 `createdAt` 批删。
+
+自定义命名策略可注册 `EsIndexNameStrategy` Bean 覆盖默认 `TemplateEsIndexNameStrategy`：
+
+```java
+@Bean
+public EsIndexNameStrategy esIndexNameStrategy() {
+    return new EsIndexNameStrategy() {
+        @Override public String resolve(EsIndexNameContext ctx) {
+            String tenant = ctx.getTenantId() == null ? "" : ctx.getTenantId();
+            return "audit-" + (tenant.isEmpty() ? "" : tenant + "-") + "custom";
+        }
+        @Override public boolean dynamic() { return true; }
+        @Override public String baseName() { return "audit"; }
+        @Override public String indexPattern() { return "audit-*"; }
+        @Override public String aliasOf(EsIndexNameContext ctx, String resolvedIndex) {
+            return "audit--" + (ctx.getTenantId() == null ? "" : ctx.getTenantId());
+        }
+    };
+}
+```
+
+框架统一校验策略输出的索引名、别名（`^[a-z0-9][a-z0-9._-]*$`，≤255）及租户子串边界；动态策略必须提供合法 `indexPattern()`，动态且 auto=true 还需 `baseName()` 与别名。自定义静态策略用于清理时建议同时返回 `baseName()`。
+
+**升级注意**：已有部署若 `tenantId` 非空，升级后写入会从 `audit_log` 变为 `audit_log-<tenant>`；旧数据不会自动迁移，清理会同时覆盖新索引与旧的 `audit_log` / `audit_log-*`。ES8 管理请求优先从 `ElasticsearchClient` 的 `RestClientTransport` 提取低层 `RestClient`，非 REST transport 时回退到容器中的 `RestClient` Bean，二者都没有则启动失败。
 
 文档使用 camelCase，新增 `targetType`（keyword）与 `targetKeyJson`（flattened）。删除旧 `targetKey` 字段。存储仍由依赖与 Bean 唯一决定：业务自定义 `AuditStore` Bean 或恰好一个存储实现模块；0 个或多于 1 个启动失败。
 

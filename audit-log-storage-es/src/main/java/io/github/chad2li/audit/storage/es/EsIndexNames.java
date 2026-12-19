@@ -5,6 +5,7 @@ import java.util.regex.Pattern;
 /** ES 索引名、租户标识与租户边界的通用校验。 */
 public final class EsIndexNames {
     private static final Pattern INDEX_NAME = Pattern.compile("^[a-z0-9][a-z0-9._-]*$");
+    private static final Pattern INDEX_PATTERN = Pattern.compile("^[a-z0-9][a-z0-9._*-]*$");
     private static final Pattern LITERAL_CONTENT = Pattern.compile("^[a-z0-9._-]+$");
     private static final String BOUNDARY_CHARS = "-_.";
 
@@ -19,6 +20,16 @@ public final class EsIndexNames {
                 && !".".equals(name)
                 && !"..".equals(name)
                 && INDEX_NAME.matcher(name).matches();
+    }
+
+    /** 校验索引名或通配模式（可含 {@code *}），用于模板匹配、清理与管理员路径。 */
+    public static boolean isValidPattern(String pattern) {
+        return pattern != null
+                && !pattern.isEmpty()
+                && pattern.length() <= 255
+                && !".".equals(pattern)
+                && !"..".equals(pattern)
+                && INDEX_PATTERN.matcher(pattern).matches();
     }
 
     /** 校验非空租户标识字符集。 */

@@ -15,6 +15,7 @@ import io.github.chad2li.audit.storage.es.EsAuditClient;
 import io.github.chad2li.audit.storage.es.EsAuditClientException;
 import io.github.chad2li.audit.storage.es.EsAuditDocument;
 import io.github.chad2li.audit.storage.es.EsDeleteResult;
+import io.github.chad2li.audit.storage.es.EsIndexNames;
 import org.apache.http.util.EntityUtils;
 import org.elasticsearch.client.Request;
 import org.elasticsearch.client.Response;
@@ -183,9 +184,10 @@ public class ElasticsearchJavaEsAuditClient implements EsAuditClient {
 
     @Override
     public boolean ilmPolicyExists(String policyName) {
+        requireValidName(policyName, "ilm policy");
         try {
             Response response = restClient.performRequest(
-                    new Request("HEAD", "/_ilm/policy/" + policyName));
+                    new Request("GET", "/_ilm/policy/" + policyName));
             return response.getStatusLine().getStatusCode() < 300;
         } catch (ResponseException e) {
             if (e.getResponse() != null
@@ -202,29 +204,35 @@ public class ElasticsearchJavaEsAuditClient implements EsAuditClient {
 
     @Override
     public void putIlmPolicy(String policyName, String body) {
+        requireValidName(policyName, "ilm policy");
         send("PUT", "/_ilm/policy/" + policyName, body, "put ilm policy failed for " + policyName);
     }
 
     @Override
     public void putIndexTemplate(String templateName, String body) {
+        requireValidName(templateName, "index template");
         send("PUT", "/_index_template/" + templateName, body,
                 "put index template failed for " + templateName);
     }
 
     @Override
     public void putAlias(String index, String alias) {
+        requireValidName(index, "index");
+        requireValidName(alias, "alias");
         send("PUT", "/" + index + "/_alias/" + alias, null,
                 "put alias failed for index " + index + " alias " + alias);
     }
 
     @Override
     public void putIndexSettings(String index, String body) {
+        requireValidName(index, "index");
         send("PUT", "/" + index + "/_settings", body,
                 "put index settings failed for index " + index);
     }
 
     @Override
     public List<String> listIndices(String pattern) {
+        requireValidPattern(pattern);
         Response response = send("GET",
                 "/_cat/indices/" + pattern + "?format=json&h=index", null,
                 "list indices failed for pattern " + pattern);
@@ -240,6 +248,19 @@ public class ElasticsearchJavaEsAuditClient implements EsAuditClient {
             throw new EsAuditClientException("list indices failed for pattern " + pattern, e);
         }
         return names;
+    }
+
+
+    private static void requireValidName(String name, String label) {
+        if (!EsIndexNames.isValidIndexName(name)) {
+            throw new IllegalArgumentException("invalid elasticsearch " + label + " name: " + name);
+        }
+    }
+
+    private static void requireValidPattern(String pattern) {
+        if (!EsIndexNames.isValidPattern(pattern)) {
+            throw new IllegalArgumentException("invalid elasticsearch index pattern: " + pattern);
+        }
     }
 
     private Response send(String method, String path, String body, String error) {

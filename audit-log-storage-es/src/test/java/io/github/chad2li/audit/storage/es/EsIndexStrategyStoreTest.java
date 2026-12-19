@@ -393,6 +393,20 @@ class EsIndexStrategyStoreTest {
     }
 
     @Test
+    void customStrategyInvalidPatternIsRejected() {
+        AdminClient client = new AdminClient();
+        EsIndexNameStrategy badPattern = new EsIndexNameStrategy() {
+            @Override public String resolve(EsIndexNameContext context) { return "x-20260101"; }
+            @Override public boolean dynamic() { return true; }
+            @Override public String baseName() { return "x"; }
+            @Override public String indexPattern() { return "x-*\";\"}"; }
+            @Override public String aliasOf(EsIndexNameContext context, String resolvedIndex) { return "x--"; }
+        };
+        assertThrows(IllegalArgumentException.class,
+                () -> new EsAuditStore(client, properties("x-{yyyyMMdd}", true), badPattern, 30));
+    }
+
+    @Test
     void customStrategyMissingMetadataIsRejected() {
         AdminClient client = new AdminClient();
         EsIndexNameStrategy noPattern = new EsIndexNameStrategy() {
