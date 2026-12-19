@@ -12,7 +12,7 @@
 | 1 | 命名策略与配置（storage-es） | 已完成 | `TemplateEsIndexNameStrategy`、`EsIndexNames`、`EsIndexNameStrategy`、`EsIndexNameContext`、`EsAuditProperties` ILM/TTL、`EsAuditMapping.loadMappings()`；模块测试 41 通过 |
 | 2 | SPI 扩展、生命周期与写入 | 已完成 | `EsAuditClient` 6 个 default 方法；`EsIndexLifecycle` 动态引导/ILM/模板/别名/TTL/驱逐（保留旧构造）；`EsAuditStore` 分组与校验；自动配置接入策略与 retentionDays；测试 59 通过 |
 | 3 | 清理多索引与 ILM no-op | 已完成 | `EsAuditCleaner` ILM 托管 no-op、动态 `abc-*`、静态 `abc`+`abc-*`、旧客户端降级；测试通过 |
-| 4 | ES7 客户端管理方法 | 待开始 | |
+| 4 | ES7 客户端管理方法 | 已完成 | `RestHighLevelEsAuditClient` 新增 ILM/模板/别名/设置/`_cat/indices` 列表；Stub 与管理测试全部通过 |
 | 5 | ES8 客户端管理与 RestClient 回退 | 待开始 | |
 | 6 | 真实 ES 集成与脚本 | 待开始 | |
 | 7 | 文档、版本 2.1.0 与全量回归 | 待开始 | |
